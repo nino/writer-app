@@ -1,25 +1,38 @@
 /** Keeps the page layout in step with the document, and draws its vertical
- * structure: line styles, rendered boxes and the gaps between sheets. */
-import { StateField, StateEffect, EditorSelection, EditorState, type Range, type Transaction } from '@codemirror/state'
+ * structure: line styles, rendered boxes and the gaps between sheets.
+ *
+ * The cost of an edit depends on the size of the edit, not of the document:
+ * only the blocks that changed are read and measured again. When a lot changes
+ * at once, the text near the reader is measured immediately and the rest
+ * is estimated, until `settle.ts` has measured it in the background. */
+import { StateField, StateEffect, EditorSelection, EditorState, type ChangeDesc, type Range, type Transaction } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
-import { TreeFragment, type Tree } from '@lezer/common'
+import { TreeFragment } from '@lezer/common'
 import { computeMetrics, DEFAULTS, type Metrics } from './settings'
-import { parser, frontMatter } from './markdown'
+import { parser, frontMatter, topBlocks, DocInput, type Block, type Span } from './markdown'
 import { paginate, type PageBreak } from './paginate'
 import { readUnits, clearInfo, type Unit, type OpenBox } from './units'
-import { clearBoxes } from './boxes'
-import { measureLines, lineBreaks } from './measure'
+import { boxKey, clearBoxes, renderBoxes, renderedBox } from './boxes'
+import { measureLines, measureBreaks, measureEdited, lineBreaks, guessBreak } from './measure'
 import { unitStyle } from './render'
 
 let metrics: Metrics = computeMetrics(DEFAULTS)
 export const getMetrics = () => metrics
 export function setMetrics(m: Metrics) {
+  const old = metrics
   metrics = m
-  clearInfo()
-  clearBoxes()
+  // Page height and vertical margins have no influence on where lines break.
+  const sameLines = JSON.stringify({ ...old, pageH: 0, mmH: 0, marginY: 0, contentH: 0 }) === JSON.stringify({ ...m, pageH: 0, mmH: 0, marginY: 0, contentH: 0 })
+  if (!sameLines) clearInfo()
+  clearBoxes(sameLines ? Math.min(old.contentH, m.contentH) : 0)
 }
 
+/** The page setup changed. */
 export const relayout = StateEffect.define<null>()
+/** More text has been measured. */
+export const measured = StateEffect.define<null>()
+/** These boxes have to be rendered again. */
+export const staleBoxes = StateEffect.define<Set<string>>()
 
 /** The box whose source is being edited. Its slot on the page keeps its height until it closes. */
 export const setOpenBox = StateEffect.define<OpenBox | null>()
@@ -32,82 +45,254 @@ export const openBox = StateField.define<OpenBox | null>({
   },
 })
 
-type Span = { from: number; to: number }
-
 export interface Layout {
-  tree: Tree
+  blocks: readonly Block[]
   fragments: readonly TreeFragment[]
-  masked: Span[]
-  units: Unit[]
-  breaks: PageBreak[]
+  /** Ranges that the parser does not see. */
+  masked: readonly Span[]
+  units: readonly Unit[]
+  /** Where each unit starts, and after the last one, the document's length + 1. */
+  starts: Int32Array
+  breaks: readonly PageBreak[]
   /** Document positions of the breaks. */
-  breakPos: number[]
+  breakPos: readonly number[]
   endY: number
   words: number
-  deco: DecorationSet
+  /** How many units have an estimated height. */
+  pending: number
+  /** How many breaks fall inside a paragraph at an estimated position. */
+  loose: number
+  /** Line styles and boxes. */
+  lines: DecorationSet
+  /** Gaps between sheets. */
+  gaps: DecorationSet
 }
 
-/** Blanks out ranges that the markdown parser should not see, keeping every position. */
-function mask(text: string, spans: Span[]): string {
-  for (const s of spans) text = text.slice(0, s.from) + text.slice(s.from, s.to).replace(/[^\n]/g, ' ') + text.slice(s.to)
-  return text
+/** A unit together with its place in the document. */
+export interface Placed { u: Unit; i: number; from: number; to: number }
+export const place = (l: Layout, i: number): Placed => ({ u: l.units[i], i, from: l.starts[i], to: l.starts[i] + l.units[i].len })
+
+function indexAt(starts: Int32Array, pos: number): number {
+  let lo = 0, hi = starts.length - 2
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (starts[mid] <= pos) lo = mid
+    else hi = mid - 1
+  }
+  return lo
+}
+export const unitIndexAt = (l: Layout, pos: number) => indexAt(l.starts, pos)
+export const unitAt = (state: EditorState, pos: number): Placed => {
+  const l = state.field(layoutField)
+  return place(l, unitIndexAt(l, pos))
+}
+
+/** The part of the document on screen, which is measured first. */
+let seen: Span = { from: 0, to: 0 }
+export const setSeen = (s: Span) => { seen = s }
+
+/** How much is measured at once before the rest is left to the background. */
+const AT_ONCE = 200
+export const cost = (u: Unit) => u.box ? 8 + u.text.length / 300 : 1 + u.text.length / 400
+
+/** Calls `f` for the indices from `lo` to `hi`, nearest to `mid` first, until it returns false. */
+export function outward(lo: number, hi: number, mid: number, f: (i: number) => boolean | void) {
+  mid = Math.min(Math.max(mid, lo), hi)
+  for (let d = 0; mid + d < hi || mid - d > lo; d++) {
+    if (mid + d < hi && f(mid + d) === false) return
+    if (mid - d - 1 >= lo && f(mid - d - 1) === false) return
+  }
+}
+
+export const isMeasured = (u: Unit) => u.box ? !!renderedBox(u) : !u.info || u.info.n > 0
+const finished = (u: Unit): Unit => {
+  if (!u.box) return { ...u, n: u.info!.n, ready: true }
+  const { html, h } = renderedBox(u)!
+  return { ...u, box: { type: u.box.type, html }, h, ready: true }
+}
+
+/** Gives the units from `lo` to `hi` their real sizes, as far as that is quick. Returns the changed ones. */
+function fill(units: Unit[], lo: number, hi: number, near: number): number[] {
+  const done: number[] = [], todo: Unit[] = [], at: number[] = []
+  let sum = 0
+  outward(lo, hi, near, i => {
+    const u = units[i]
+    if (u.ready) return
+    if (isMeasured(u)) { units[i] = finished(u); done.push(i) }
+    else if (sum < AT_ONCE) { sum += cost(u); todo.push(u); at.push(i) }
+  })
+  if (todo.length) {
+    measureLines(todo)
+    renderBoxes(todo.filter(u => u.box), metrics)
+    for (const i of at) { units[i] = finished(units[i]); done.push(i) }
+  }
+  return done
+}
+
+const sameFlow = (a: Unit, b: Unit) =>
+  a.type === b.type && a.n === b.n && a.h === b.h && a.lh === b.lh && a.padTop === b.padTop && a.keepNext === b.keepNext && a.breakAfter === b.breakAfter
+
+/** What changed between two states of the document, as one range. */
+interface Edit { fromA: number; toA: number; fromB: number; toB: number }
+
+function editOf(changes: ChangeDesc, before: readonly Span[], after: readonly Span[]): Edit | null {
+  let fromA = Infinity, toA = -1, fromB = Infinity, toB = -1
+  const add = (a: number, b: number, c: number, d: number) => {
+    fromA = Math.min(fromA, a); toA = Math.max(toA, b); fromB = Math.min(fromB, c); toB = Math.max(toB, d)
+  }
+  changes.iterChangedRanges(add)
+  const moved = before.map(s => ({ from: changes.mapPos(s.from, -1), to: changes.mapPos(s.to, 1) }))
+  const has = (all: readonly Span[], s: Span) => all.some(o => o.from === s.from && o.to === s.to)
+  moved.forEach((s, i) => { if (!has(after, s)) add(before[i].from, before[i].to, s.from, s.to) })
+  const back = after.some(s => !has(moved, s)) ? changes.invertedDesc : null
+  for (const s of after) if (!has(moved, s)) add(back!.mapPos(s.from, -1), back!.mapPos(s.to, 1), s.from, s.to)
+  return toA < 0 ? null : { fromA, toA, fromB, toB }
 }
 
 function build(state: EditorState, old: Layout | null, tr: Transaction | null): Layout {
-  const text = state.doc.toString()
+  const { doc } = state
   const open = state.field(openBox)
-  const front = frontMatter(text)
+  const front = frontMatter(doc)
+  const shown = front && !(open && open.from === 0) ? front : null
   const masked: Span[] = []
-  if (front && !(open && open.from === 0)) masked.push(front)
-  if (open) masked.push(open)
+  if (shown) masked.push(shown)
+  if (open) masked.push({ from: open.from, to: open.to })
+  const restyled = !old || tr!.effects.some(e => e.is(relayout))
 
-  let fragments: readonly TreeFragment[] = []
-  if (old && tr) {
-    const same = old.masked.length === masked.length && old.masked.every((s, i) =>
-      tr.changes.mapPos(s.from, -1) === masked[i].from && tr.changes.mapPos(s.to, 1) === masked[i].to)
-    if (same) {
-      const changed: { fromA: number; toA: number; fromB: number; toB: number }[] = []
-      tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => changed.push({ fromA, toA, fromB, toB }))
-      fragments = changed.length ? TreeFragment.applyChanges(old.fragments, changed) : old.fragments
+  // Parse, handing the parser everything it can use again.
+  const edit = old && tr ? editOf(tr.changes, old.masked, masked) : null
+  let blocks = old?.blocks ?? [], fragments = old?.fragments ?? []
+  if (!old || edit) {
+    const tree = parser.parse(new DocInput(doc, masked), edit ? TreeFragment.applyChanges(fragments, [edit]) : [])
+    blocks = topBlocks(tree)
+    fragments = TreeFragment.addTree(tree)
+  }
+
+  // Read the lines around the change into units, and keep the others.
+  let units: Unit[], starts: Int32Array, words: number
+  let lo = 0, hi: number, oldHi = 0, shift = 0
+  const count = (us: readonly Unit[], a: number, b: number) => { let n = 0; for (let i = a; i < b; i++) n += us[i].info?.words ?? 0; return n }
+  if (restyled || !old) {
+    units = readUnits(doc, blocks, 0, doc.length, undefined, { open, front: shown }, metrics)
+    hi = units.length
+    starts = positions(units, 0, units.length, 0, new Int32Array(units.length + 1))
+    words = count(units, 0, hi)
+  } else if (edit) {
+    shift = doc.length - tr!.startState.doc.length
+    const was = old.blocks
+    let a = 0, b = 0
+    const most = Math.min(was.length, blocks.length)
+    while (a < most && was[a].tree === blocks[a].tree && was[a].from === blocks[a].from && blocks[a].from < edit.fromB) a++
+    // The change may touch the end of the last of these.
+    while (a > 0 && lastLine(state, blocks[a - 1]) >= edit.fromB) a--
+    while (b < most - a) {
+      const x = was[was.length - 1 - b], y = blocks[blocks.length - 1 - b]
+      if (x.tree !== y.tree || x.from + shift !== y.from || y.from <= edit.toB) break
+      b++
     }
+    // One block past the change is read as well, because its indent depends on what is before it.
+    if (b) b--
+    const from = a ? lastLine(state, blocks[a - 1]) + 1 : 0
+    const to = b ? lastLine(state, blocks[blocks.length - 1 - b]) : doc.length
+    if (from > doc.length) return build(state, null, null) // cannot happen: a change lies after `from`
+    lo = from ? indexAt(old.starts, from) : 0
+    oldHi = to < doc.length ? indexAt(old.starts, to + 1 - shift) : old.units.length
+    const fresh = readUnits(doc, blocks.slice(a, blocks.length - b), from, to, old.units[lo - 1], { open, front: shown }, metrics)
+    units = old.units.slice(0, lo).concat(fresh, old.units.slice(oldHi))
+    hi = lo + fresh.length
+    starts = new Int32Array(units.length + 1)
+    starts.set(old.starts.subarray(0, lo))
+    positions(units, lo, hi, from, starts)
+    for (let i = hi, j = oldHi; i < starts.length; i++, j++) starts[i] = old.starts[j] + shift
+    words = old.words - count(old.units, lo, oldHi) + count(units, lo, hi)
+  } else {
+    units = old.units.slice()
+    ;({ starts, words } = old)
+    hi = 0
   }
-  const tree = parser.parse(mask(text, masked), fragments)
 
-  const units = readUnits(state.doc, tree, metrics, open, front && masked[0] === front ? front : null)
-  measureLines(units)
-  const { breaks, endY } = paginate(units, metrics.contentH)
-  const breakPos = breaks.map(b => units[b.index].from + (b.line ? lineBreaks(units[b.index])[b.line - 1] ?? 0 : 0))
-  let words = 0
-  for (const u of units) words += u.info?.words ?? 0
-  return {
-    tree, fragments: TreeFragment.addTree(tree), masked, units, breaks, breakPos, endY, words,
-    deco: decorate(units, breaks, breakPos, endY, state.doc.length),
+  // Measure.
+  let refill = !!old?.pending && !!tr?.effects.some(e => e.is(measured))
+  for (const e of tr?.effects ?? []) if (e.is(staleBoxes)) {
+    refill = true
+    units.forEach((u, i) => { if (u.box && u.box.type !== 'front matter' && (!open || starts[i] !== open.from) && e.value.has(boxKey(u))) units[i] = { ...u, ready: false } })
   }
+  const nearest = indexAt(starts, edit ? edit.toB : seen.from)
+  if (edit && !restyled) {
+    // The first and the last changed paragraph are likely to be edited versions of what was there.
+    for (const [i, j] of [[lo, lo], [hi - 1, oldHi - 1]]) if (i >= lo && j >= lo && j < oldHi) measureEdited(units[i], old!.units[j])
+    if (hi - lo === oldHi - lo) for (let i = lo; i < hi; i++) measureEdited(units[i], old!.units[i])
+  }
+  let filled = fill(units, lo, hi, nearest)
+  if (refill) filled = filled.concat(fill(units, 0, units.length, nearest))
+  let pending = 0
+  for (const u of units) if (!u.ready) pending++
+
+  // Break into pages, unless the change had no effect on any height.
+  let breaks: readonly PageBreak[], endY: number
+  let steady = !!old && !restyled && !refill && hi - lo === oldHi - lo
+  for (let i = lo; steady && i < hi; i++) steady = sameFlow(units[i], old!.units[i])
+  if (steady) ({ breaks, endY } = old!)
+  else ({ breaks, endY } = paginate(units, metrics.contentH))
+
+  // Find the places of the breaks in the text.
+  const split: Unit[] = []
+  let sum = 0
+  const nearBreak = breaks.findIndex(b => b.index >= nearest)
+  outward(0, breaks.length, nearBreak < 0 ? breaks.length : nearBreak, i => {
+    const b = breaks[i], u = units[b.index]
+    if (!b.line || !u.ready || u.info!.breaks) return
+    split.push(u)
+    return (sum += 3 + u.text.length / 150) < AT_ONCE / 4
+  })
+  measureBreaks(split)
+  let loose = 0
+  const breakPos = breaks.map(b => {
+    const u = units[b.index], from = starts[b.index]
+    if (!b.line) return from
+    if (u.ready && u.info!.breaks) return from + (lineBreaks(u)[b.line - 1] ?? 0)
+    loose++
+    return from + guessBreak(u, b.line)
+  })
+
+  // Draw.
+  let lines: DecorationSet
+  if (restyled || !old || filled.length > 500) lines = Decoration.set(units.map((u, i) => draw(u, starts[i])))
+  else {
+    lines = old.lines
+    if (tr!.docChanged) lines = lines.map(tr!.changes)
+    if (hi > lo) lines = lines.update({ filterFrom: starts[lo], filterTo: starts[hi] - 1, filter: () => false, add: units.slice(lo, hi).map((u, i) => draw(u, starts[lo + i])) })
+    for (const i of filled) if (units[i].box && (i < lo || i >= hi)) lines = lines.update({ filterFrom: starts[i], filterTo: starts[i], filter: () => false, add: [draw(units[i], starts[i])] })
+  }
+  let gaps: DecorationSet
+  if (steady && breaks.every((_, i) => breakPos[i] === tr!.changes.mapPos(old!.breakPos[i], -1))) gaps = old!.gaps.map(tr!.changes)
+  else gaps = drawGaps(units, breaks, breakPos, endY, doc.length)
+
+  return { blocks, fragments, masked, units, starts, breaks, breakPos, endY, words, pending, loose, lines, gaps }
+}
+
+function positions(units: readonly Unit[], lo: number, hi: number, at: number, into: Int32Array) {
+  for (let i = lo; i < hi; i++) { into[i] = at; at += units[i].len + 1 }
+  into[hi] = at
+  return into
+}
+
+/** The end of the last line of a block. */
+function lastLine({ doc }: EditorState, b: Block): number {
+  const to = Math.min(b.from + b.tree.length, doc.length)
+  // Some blocks end on the newline after them.
+  return doc.lineAt(to > b.from && doc.sliceString(to - 1, to) === '\n' ? to - 1 : to).to
 }
 
 export const layoutField = StateField.define<Layout>({
   create: state => build(state, null, null),
   update(v, tr) {
     const moved = tr.startState.field(openBox) !== tr.state.field(openBox)
-    if (!tr.docChanged && !moved && !tr.effects.some(e => e.is(relayout))) return v
+    if (!tr.docChanged && !moved && !tr.effects.some(e => e.is(relayout) || e.is(measured) || e.is(staleBoxes))) return v
     return build(tr.state, v, tr)
   },
-  provide: f => EditorView.decorations.from(f, v => v.deco),
+  provide: f => [EditorView.decorations.from(f, v => v.lines), EditorView.decorations.from(f, v => v.gaps)],
 })
-
-export function unitIndexAt(units: Unit[], pos: number): number {
-  let lo = 0, hi = units.length - 1
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1
-    if (units[mid].from <= pos) lo = mid
-    else hi = mid - 1
-  }
-  return lo
-}
-export const unitAt = (state: EditorState, pos: number): Unit | undefined => {
-  const { units } = state.field(layoutField)
-  return units[unitIndexAt(units, pos)]
-}
 
 export function pageOf(l: Layout, pos: number): number {
   let n = 1
@@ -169,26 +354,29 @@ class BoxWidget extends WidgetType {
   ignoreEvent() { return false }
 }
 
-function decorate(units: Unit[], breaks: PageBreak[], breakPos: number[], endY: number, length: number): DecorationSet {
+const lineStyles = new Map<string, Decoration>()
+function draw(u: Unit, from: number): Range<Decoration> {
+  if (u.box) {
+    const widget = new BoxWidget(u.box.type, u.box.html, u.h)
+    return u.len
+      ? Decoration.replace({ widget, block: true }).range(from, from + u.len)
+      : Decoration.widget({ widget, block: true, side: -1 }).range(from)
+  }
+  const style = unitStyle(u), key = `${u.cls}|${style}`
+  let d = lineStyles.get(key)
+  if (!d) lineStyles.set(key, d = Decoration.line({ class: u.cls, attributes: style ? { style } : undefined }))
+  return d.range(from)
+}
+
+const topLine = Decoration.line({ class: 'u-top' })
+function drawGaps(units: readonly Unit[], breaks: readonly PageBreak[], breakPos: readonly number[], endY: number, length: number): DecorationSet {
   const out: Range<Decoration>[] = []
-  const tops = new Set<number>()
-  if (units.length) tops.add(0)
+  if (units.length && !units[0].box) out.push(topLine.range(0))
   breaks.forEach((b, i) => {
-    const u = units[b.index]
-    if (!b.line) tops.add(b.index)
+    const u = units[b.index], block = !b.line
     const height = metrics.contentH - b.y + 2 * metrics.marginY + metrics.desk
-    const block = !b.line
     out.push(Decoration.widget({ widget: new Gap(height, i + 1, block ? 0 : u.indent, block), block, side: block ? -2 : -1 }).range(breakPos[i]))
-  })
-  units.forEach((u, i) => {
-    if (u.box) {
-      const widget = new BoxWidget(u.box.type, u.box.html, u.h)
-      out.push(u.from === u.to
-        ? Decoration.widget({ widget, block: true, side: -1 }).range(u.from)
-        : Decoration.replace({ widget, block: true }).range(u.from, u.to))
-      return
-    }
-    out.push(Decoration.line({ class: u.cls + (tops.has(i) ? ' u-top' : ''), attributes: u.indent || u.first ? { style: unitStyle(u) } : undefined }).range(u.from))
+    if (block && !u.box) out.push(topLine.range(breakPos[i]))
   })
   out.push(Decoration.widget({ widget: new Filler(Math.max(0, metrics.contentH - endY), breaks.length + 1), block: true, side: 10 }).range(length))
   return Decoration.set(out, true)
@@ -197,12 +385,10 @@ function decorate(units: Unit[], breaks: PageBreak[], breakPos: number[], endY: 
 /** The blank line between two paragraphs is drawn as spacing, so the cursor
  * never rests there and deleting across it removes both newlines. */
 export function skipSeparator(state: EditorState, pos: number, forward: boolean): number {
-  const { units } = state.field(layoutField)
-  const i = unitIndexAt(units, pos)
-  const u = units[i]
-  if (!u || (u.kind !== 'sep' && u.kind !== 'tail')) return pos
-  const back = i > 0 ? units[i - 1].to : pos
-  return forward && u.kind === 'sep' && units[i + 1] ? units[i + 1].from : back
+  const l = state.field(layoutField)
+  const { u, i } = place(l, unitIndexAt(l, pos))
+  if (u.kind !== 'sep' && u.kind !== 'tail') return pos
+  return forward && u.kind === 'sep' && l.units[i + 1] ? l.starts[i + 1] : i > 0 ? l.starts[i] - 1 : pos
 }
 
 export const separators = [
@@ -216,10 +402,10 @@ export const separators = [
   }),
   EditorView.atomicRanges.of(view => {
     const out: Range<Decoration>[] = []
-    const { units } = view.state.field(layoutField)
-    for (let i = unitIndexAt(units, view.viewport.from); i < units.length && units[i].from <= view.viewport.to; i++) {
-      const u = units[i]
-      if (u.kind === 'sep' && i > 0 && u.to < view.state.doc.length) out.push(Decoration.mark({}).range(u.from - 1, u.to + 1))
+    const l = view.state.field(layoutField)
+    for (let i = unitIndexAt(l, view.viewport.from); i < l.units.length && l.starts[i] <= view.viewport.to; i++) {
+      const { u, from, to } = place(l, i)
+      if (u.kind === 'sep' && i > 0 && to < view.state.doc.length) out.push(Decoration.mark({}).range(from - 1, to + 1))
     }
     return Decoration.set(out)
   }),

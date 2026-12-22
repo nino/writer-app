@@ -3,6 +3,7 @@ import { availableParallelism } from 'os'
 import { chromium, type BrowserContextOptions, type Page } from 'playwright'
 import { createServer } from 'vite'
 import type { Settings } from '../src/settings'
+import { documents, responsive } from './documents.ts'
 
 const server = await createServer({ server: { port: 5198 }, logLevel: 'error' })
 await server.listen()
@@ -24,7 +25,7 @@ function tools(page: Page) {
     at: (s: string) => page.evaluate(s => foolscap.view.state.doc.toString().indexOf(s), s),
     text: () => page.evaluate(() => foolscap.view.state.doc.toString()),
     head: () => page.evaluate(() => foolscap.view.state.selection.main.head),
-    layout: () => page.evaluate(() => { const l = foolscap.view.state.field(foolscap.layoutField); return { breakPos: l.breakPos, endY: l.endY, units: l.units.map(u => ({ kind: u.kind, n: u.n, h: u.h, from: u.from, to: u.to })) } }),
+    layout: () => page.evaluate(() => { const l = foolscap.view.state.field(foolscap.layoutField); return { breakPos: l.breakPos, endY: l.endY, units: l.units.map((u, i) => ({ kind: u.kind, n: u.n, h: u.h, from: l.starts[i], to: l.starts[i] + u.len })) } }),
     tick: () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20))))),
     // The typeset lines of the visible text, with control characters removed.
     lines: () => page.evaluate(() => {
@@ -97,7 +98,7 @@ test('typeset lines agree with the measured layout', LONG, async h => {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
       const l = v.state.field(foolscap.layoutField)
       for (const el of v.contentDOM.querySelectorAll('.cm-line')) {
-        const pos = v.posAtDOM(el), u = l.units.find(u => u.from === pos)!
+        const pos = v.posAtDOM(el), u = l.units[l.starts.indexOf(pos)]
         let hgt = el.getBoundingClientRect().height
         el.querySelectorAll('.gap').forEach(g => hgt -= g.getBoundingClientRect().height)
         const want = u.type === 'lines' ? u.n * u.lh + parseFloat(getComputedStyle(el).paddingTop) : u.h
@@ -372,6 +373,93 @@ test('printed pages match the screen', LONG + '\n\n' + HTML, async h => {
   ok(Math.max(...over) <= 1122 - 2 * 94 + 13, 'sheet overflows: ' + Math.max(...over))
   const pdf = await h.page.pdf({ preferCSSPageSize: true, printBackground: true })
   eq((pdf.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length, n, 'pdf pages')
+})
+
+test('publishing markup for pictures shows as pictures', `---\ntitle: "A post"\nstatus: draft\n---\nFirst paragraph.\n\n\n\n<figure>${responsive(0)}<figcaption>(16 Aug 2026)</figcaption></figure>\n\n\n${responsive(1, 'Tall', 1067)}\n(17 Aug **2026**)\n\n${responsive(2)}\n\n## Door\n\nText with <img src="x.png" width="10" height="10"> inside.`, async h => {
+  eq((await h.layout()).units.filter(u => u.kind !== 'sep').map(u => u.kind), ['box', 'p', 'empty', 'box', 'empty', 'box', 'box', 'h', 'p'])
+  const [front, figure, tall, wide] = (await h.layout()).units.filter(u => u.kind === 'box')
+  eq(front.h, 0, 'front matter')
+  // 604 px wide pictures at 4:3, and one that is as tall as the page allows, with its caption cut off by the page.
+  eq(wide.h, 454, 'height is known before the picture loads')
+  ok(figure.h > 454, 'room for the caption')
+  ok(tall.h > 800, 'tall picture')
+  await h.put(tall.from + 5)
+  ok((await h.page.locator('.source-box .cm-content').innerText()).startsWith('<a href='), 'source opens')
+  await h.page.keyboard.press('Escape')
+  ok((await h.page.locator('.box', { hasText: '17 Aug' }).innerHTML()).includes('<strong>2026</strong>'), 'markdown around the tags counts')
+})
+
+const SNIPPETS = ['a', ' ', '\n', '\n\n', '*', '**', '`', '# ', '- ', '> ', '1. ', '    ', '```\n', '---\n', '---\ntitle: x\n---\n', '<div>', '</div>\n', '<!-- pagebreak -->\n\n', '| a | b |\n|---|---|\n| c | d |\n', '![x](missing.png)', 'word '.repeat(60), '\n\nNew paragraph.\n\n', '\\', '[', '](x)', '<img src="a.png" width="80" height="40">']
+const ONE = documents['one paragraph']()
+for (const seed of [1, 2, 3, 4, 5, 6]) {
+  test(`after random edits the layout equals a new one (${seed})`, seed > 4 ? ONE.slice(0, 15_000) : seed % 2 ? LONG.slice(0, 9000) + '\n\n' + HTML : documents.formatted().slice(0, 12_000), async h => {
+    const bad = await h.page.evaluate(async ([seed, all]) => {
+      let snippets = all
+      const { view } = foolscap
+      let r = seed * 7919
+      const random = (n: number) => { r = (r * 1664525 + 1013904223) >>> 0; return Math.floor((r / 2 ** 32) * n) }
+      if (seed > 2 && seed < 6) for (const [id, v] of [['paragraphs', 'indent'], ['justify', 'true']]) {
+        const e = document.getElementById(id) as HTMLInputElement
+        if (e.type === 'checkbox') e.checked = true; else e.value = v
+        e.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+      if (seed === 2 || seed === 3) view.focus()
+      if (seed > 4) snippets = snippets.filter(s => !s.includes('\n')) // boxes open when the cursor lands in one
+      const log: string[] = []
+      let compared = 0
+      for (let i = 0; i < 250; i++) {
+        const n = view.state.doc.length, from = random(n + 1), kind = random(10)
+        if (kind === 0) view.dispatch({ selection: { anchor: from }, scrollIntoView: true })
+        else {
+          const to = Math.min(n, from + (kind < 5 ? 0 : random(kind === 9 ? 400 : 6)))
+          const insert = kind === 8 ? '' : snippets[random(snippets.length)]
+          view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } })
+          log.push(`${from}-${to} ${JSON.stringify(insert.slice(0, 20))}`)
+        }
+        await Promise.resolve(); await Promise.resolve()
+        if (i % 5) continue
+        // An open box keeps its old height, so it has to close before comparing.
+        document.querySelector('.source-box .cm-content')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true, cancelable: true }))
+        view.contentDOM.blur()
+        await new Promise(r => setTimeout(r))
+        foolscap.settle()
+        compared++
+        const a = view.state.field(foolscap.layoutField), b = foolscap.fresh()
+        const shape = (l: typeof a) => ({
+          units: l.units.map((u, i) => `${l.starts[i]}+${u.len} ${u.kind} ${u.n} ${u.h} ${u.cls} ${u.first} ${u.box?.type} ${u.text === '' || u.text === view.state.sliceDoc(l.starts[i], l.starts[i] + u.len)}`),
+          breaks: l.breaks, typeset: l.units.map(u => u.info?.breaks && u.n > 1 ? [u.info.breaks, u.justify && u.info.spacing] : 0), breakPos: l.breakPos, endY: l.endY, words: l.words, starts: l.starts.length,
+          deco: [l.lines, l.gaps].map(set => { const out: string[] = []; set.between(0, view.state.doc.length, (f, t, d) => { out.push(`${f}-${t} ${d.spec.class ?? ''} ${d.spec.widget?.height ?? d.spec.widget?.h ?? ''}`) }); return out }),
+        })
+        const x = shape(a), y = shape(b)
+        x.typeset.forEach((t, i) => { if (!t || !y.typeset[i]) x.typeset[i] = y.typeset[i] = 0 })
+        for (const k of ['starts', 'units', 'breaks', 'typeset', 'breakPos', 'endY', 'words', 'deco'] as const) {
+          if (JSON.stringify(x[k]) === JSON.stringify(y[k])) continue
+          const p = [x[k], y[k]].map(v => Array.isArray(v) ? v.flat() : [v]), at = p[0].findIndex((v, i) => JSON.stringify(v) !== JSON.stringify(p[1][i]))
+          return `edit ${i}, ${k}[${at}]: ${JSON.stringify(p[0].slice(at, at + 3))} instead of ${JSON.stringify(p[1].slice(at, at + 3))} after ${log.slice(-5).join(', ')}`
+        }
+      }
+      return compared > 15 ? '' : `only ${compared} comparisons`
+    }, [seed, SNIPPETS] as const)
+    eq(bad, '')
+  })
+}
+
+test('the cursor cannot leave front matter upwards', '---\ntitle: x\nstatus: draft\n---\nText.', async h => {
+  const before = await h.text()
+  await h.put(await h.at('Text'))
+  await h.page.keyboard.press('ArrowUp')
+  await h.page.locator('.source-box').waitFor()
+  for (const key of ['ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowLeft', 'ArrowLeft']) await h.page.keyboard.press(key)
+  await h.tick()
+  eq(await h.text(), before)
+  eq(await h.head(), 0)
+  eq((await h.layout()).units.map(u => u.kind), ['box', 'p'])
+  // Downwards it still leads into the text.
+  for (let i = 0; i < 4; i++) await h.page.keyboard.press('ArrowDown')
+  await h.tick()
+  eq(await h.page.locator('.source-box').count(), 0)
+  eq(await h.head(), before.indexOf('Text'))
+  eq(await h.text(), before)
 })
 
 test('the draft survives a reload', 'start', async h => {

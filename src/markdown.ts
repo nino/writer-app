@@ -2,10 +2,23 @@
  * blocks (one entry per source line, or per HTML block/table/image) and
  * inline marks (what to style, and which control characters to hide). */
 import { parser as base, GFM } from '@lezer/markdown'
-import type { SyntaxNode, Tree } from '@lezer/common'
+import type { Input, SyntaxNode, Tree } from '@lezer/common'
 import type { Text } from '@codemirror/state'
 
-export const parser = base.configure([GFM])
+/** One or more ordinary words, up to the start of the next one. No inline markup starts inside. */
+const PROSE = /(?:[a-zA-Z\u00c0-\u024f’]+[.,;]?[ \n](?![ \n]))+/y
+/** The parser as it comes, which tries every kind of markup at every character. */
+export const plainParser = base.configure([GFM])
+/** The same, but passing over ordinary words at once. */
+export const parser = base.configure([GFM, {
+  parseInline: [{
+    name: 'Prose', before: 'Escape',
+    parse(cx, _next, pos) {
+      PROSE.lastIndex = pos - cx.offset
+      return PROSE.test(cx.text) ? cx.offset + PROSE.lastIndex : -1
+    },
+  }],
+}])
 
 export type BoxType = 'html' | 'table' | 'image' | 'comment' | 'front matter' | 'page break'
 
@@ -16,94 +29,172 @@ export interface LineCtx {
   list: number
   /** How many list items start on this line. */
   items: number
-  /** Paragraph range when it spans several lines, because marks can cross them. */
-  para?: { from: number; to: number }
+  /** Where a paragraph of several lines starts. */
+  para: number
+  /** Whether an inline mark may cross into this line from a neighbouring one. */
+  crossed: boolean
   /** Code block range, so that its fences appear while the cursor is anywhere inside. */
-  group?: { from: number; to: number }
+  group?: Span
+  /** The syntax tree of the top-level block, and where it starts. */
+  tree: Tree
+  base: number
 }
 
-export interface BoxRange { from: number; to: number; type: BoxType; node?: SyntaxNode }
+export interface Span { from: number; to: number }
+export interface BoxRange extends Span { type: BoxType }
 
-export interface Structure {
-  /** Indexed by line number (1-based). Holes are blank lines. */
-  lines: (LineCtx | undefined)[]
-  boxes: BoxRange[]
+/** A top-level block of the document. The parser hands back the same `tree`
+ * object for as long as a block stays unchanged, which makes edits cheap to find. */
+export interface Block { tree: Tree; from: number }
+
+export function topBlocks(tree: Tree): Block[] {
+  const out: Block[] = []
+  const add = (t: Tree, at: number) => {
+    for (let i = 0; i < t.children.length; i++) {
+      const c = t.children[i] as Tree, from = at + t.positions[i]
+      if (c.type?.isAnonymous && c.children) add(c, from)
+      else out.push({ tree: c, from })
+    }
+  }
+  add(tree, 0)
+  return out
+}
+
+/** Feeds the document to the parser without joining it into one string.
+ * Text inside `masked` reads as blank, so the parser does not see it. */
+export class DocInput implements Input {
+  private cursor
+  private at = 0
+  private text = ''
+  readonly length: number
+  readonly lineChunks = true
+  constructor(readonly doc: Text, readonly masked: readonly Span[]) {
+    this.length = doc.length
+    this.cursor = doc.iter()
+  }
+  private hide(s: string, from: number) {
+    for (const m of this.masked) {
+      const a = Math.max(m.from - from, 0), b = Math.min(m.to - from, s.length)
+      if (a < b) s = s.slice(0, a) + s.slice(a, b).replace(/[^\n]/g, ' ') + s.slice(b)
+    }
+    return s
+  }
+  chunk(pos: number) {
+    if (pos < this.at) { this.cursor = this.doc.iter(); this.at = 0; this.text = '' }
+    this.text = this.cursor.next(pos - this.at).value
+    this.at = pos + this.text.length
+    return this.hide(this.text, pos)
+  }
+  read(from: number, to: number) { return this.hide(this.doc.sliceString(from, to), from) }
 }
 
 const PAGE_BREAK = /^(?:\\(?:newpage|pagebreak)|<!--\s*page-?break\s*-->)\s*$/i
+const MEDIA = /^<(?:img|picture|svg|video|audio|iframe|object|embed|canvas)\b/i
 
-export function frontMatter(text: string): { from: number; to: number } | null {
-  const m = /^---[ \t]*\n(?:[^\n]*\n)*?---[ \t]*(?=\n|$)/.exec(text)
-  return m && /^[\w-]+\s*:/m.test(m[0]) ? { from: 0, to: m[0].length } : null
+export function frontMatter(doc: Text): Span | null {
+  if (!/^---[ \t]*$/.test(doc.line(1).text)) return null
+  let keys = false
+  for (let n = 2; n <= Math.min(doc.lines, 500); n++) {
+    const { text, to } = doc.line(n)
+    if (/^---[ \t]*$/.test(text)) return keys ? { from: 0, to } : null
+    if (/^[\w-]+\s*:/.test(text)) keys = true
+  }
+  return null
 }
 
-export function readStructure(tree: Tree, doc: Text): Structure {
-  const lines: (LineCtx | undefined)[] = new Array(doc.lines + 1)
+export interface Structure {
+  /** By line number. Missing lines are blank. */
+  lines: Map<number, LineCtx>
+  boxes: BoxRange[]
+}
+
+export function readStructure(blocks: readonly Block[], doc: Text): Structure {
+  const lines = new Map<number, LineCtx>()
   const boxes: BoxRange[] = []
+  let base = 0
+  let tree: Tree
 
   const fill = (from: number, to: number, c: LineCtx) => {
     const last = doc.lineAt(to).number
-    for (let n = doc.lineAt(from).number; n <= last; n++) lines[n] = { ...c, items: lines[n]?.items ?? 0 }
+    for (let n = doc.lineAt(from).number; n <= last; n++) lines.set(n, { ...c, items: lines.get(n)?.items ?? 0 })
   }
 
-  const walk = (node: SyntaxNode, quote: number, list: number, top: boolean) => {
-    for (let c = node.firstChild; c; c = c.nextSibling) {
-      const { name, from } = c
-      // Some block nodes end on the newline after them.
-      const to = c.to > from && doc.sliceString(c.to - 1, c.to) === '\n' ? c.to - 1 : c.to
-      const ctx: LineCtx = { kind: 'p', level: 0, quote, list, items: 0 }
-      const box = (type: BoxType) => {
-        if (top) boxes.push({ from: doc.lineAt(from).from, to: doc.lineAt(to).to, type, node: c! })
-        else fill(from, to, { ...ctx, kind: 'dim' })
-      }
-      if (name === 'Blockquote') {
-        fill(from, to, { ...ctx, quote: quote + 1 })
-        walk(c, quote + 1, list, false)
-      } else if (name === 'BulletList' || name === 'OrderedList') {
-        walk(c, quote, list, false)
-      } else if (name === 'ListItem') {
-        fillItem(from, to, quote, list + 1)
-        walk(c, quote, list + 1, false)
-      } else if (name === 'Paragraph' || name === 'Task') {
-        const text = doc.sliceString(from, to)
-        const only = c.firstChild
-        if (top && PAGE_BREAK.test(text)) box('page break')
-        else if (top && only?.name === 'Image' && only.from === from && only.to === to && only.getChild('URL')) box('image')
-        else fill(from, to, { ...ctx, para: text.includes('\n') ? { from, to } : undefined })
-      } else if (name.startsWith('ATXHeading')) {
-        fill(from, to, { ...ctx, kind: 'h', level: +name.slice(10) })
-      } else if (name.startsWith('SetextHeading')) {
-        fill(from, to, { ...ctx, kind: 'h', level: +name.slice(13) })
-        const under = doc.lineAt(to)
-        fill(under.from, under.to, { ...ctx, kind: 'dim' })
-      } else if (name === 'FencedCode') {
-        const group = { from, to }
-        fill(from, to, { ...ctx, kind: 'code', group })
-        fill(from, from, { ...ctx, kind: 'fence', group })
-        const end = c.lastChild
-        if (end?.name === 'CodeMark' && end.from > doc.lineAt(from).to) fill(end.from, end.from, { ...ctx, kind: 'fence', group })
-      } else if (name === 'CodeBlock') {
-        fill(from, to, { ...ctx, kind: 'code' })
-      } else if (name === 'HorizontalRule') {
-        fill(from, to, { ...ctx, kind: 'hr' })
-      } else if (name === 'Table') {
-        box('table')
-      } else if (name === 'CommentBlock') {
-        box(PAGE_BREAK.test(doc.sliceString(from, to)) ? 'page break' : 'comment')
-      } else if (name === 'HTMLBlock' || name === 'ProcessingInstructionBlock') {
-        box('html')
-      } else if (name === 'LinkReference') {
-        fill(from, to, { ...ctx, kind: 'dim' })
-      }
+  const read = (c: SyntaxNode, quote: number, list: number, top: boolean) => {
+    const { name } = c
+    const from = base + c.from
+    // Some block nodes end on the newline after them.
+    const to = c.to > c.from && doc.sliceString(base + c.to - 1, base + c.to) === '\n' ? base + c.to - 1 : base + c.to
+    const ctx: LineCtx = { kind: 'p', level: 0, quote, list, items: 0, para: -1, crossed: false, tree, base }
+    const box = (type: BoxType) => {
+      if (top) boxes.push({ from: doc.lineAt(from).from, to: doc.lineAt(to).to, type })
+      else fill(from, to, { ...ctx, kind: 'dim' })
+    }
+    const inside = (quote: number, list: number) => { for (let k = c.firstChild; k; k = k.nextSibling) read(k, quote, list, false) }
+    if (name === 'Blockquote') {
+      fill(from, to, { ...ctx, quote: quote + 1 })
+      inside(quote + 1, list)
+    } else if (name === 'BulletList' || name === 'OrderedList') {
+      inside(quote, list)
+    } else if (name === 'ListItem') {
+      const first = doc.lineAt(from).number
+      const items = (lines.get(first)?.items ?? 0) + 1
+      fill(from, to, { ...ctx, list: list + 1 })
+      lines.get(first)!.items = items
+      inside(quote, list + 1)
+    } else if (name === 'Paragraph' || name === 'Task') {
+      paragraph(c, from, to, ctx, box, top)
+    } else if (name.startsWith('ATXHeading')) {
+      fill(from, to, { ...ctx, kind: 'h', level: +name.slice(10) })
+    } else if (name.startsWith('SetextHeading')) {
+      fill(from, to, { ...ctx, kind: 'h', level: +name.slice(13) })
+      const under = doc.lineAt(to)
+      fill(under.from, under.to, { ...ctx, kind: 'dim' })
+    } else if (name === 'FencedCode') {
+      const group = { from, to }
+      fill(from, to, { ...ctx, kind: 'code', group })
+      fill(from, from, { ...ctx, kind: 'fence', group })
+      const end = c.lastChild
+      if (end?.name === 'CodeMark' && base + end.from > doc.lineAt(from).to) fill(base + end.from, base + end.from, { ...ctx, kind: 'fence', group })
+    } else if (name === 'CodeBlock') {
+      fill(from, to, { ...ctx, kind: 'code' })
+    } else if (name === 'HorizontalRule') {
+      fill(from, to, { ...ctx, kind: 'hr' })
+    } else if (name === 'Table') {
+      box('table')
+    } else if (name === 'CommentBlock') {
+      box(PAGE_BREAK.test(doc.sliceString(from, to)) ? 'page break' : 'comment')
+    } else if (name === 'HTMLBlock' || name === 'ProcessingInstructionBlock') {
+      box('html')
+    } else if (name === 'LinkReference') {
+      fill(from, to, { ...ctx, kind: 'dim' })
     }
   }
-  const fillItem = (from: number, to: number, quote: number, list: number) => {
-    const first = doc.lineAt(from).number
-    const items = (lines[first]?.items ?? 0) + 1
-    fill(from, to, { kind: 'p', level: 0, quote, list, items: 0 })
-    lines[first]!.items = items
+
+  const paragraph = (c: SyntaxNode, from: number, to: number, ctx: LineCtx, box: (t: BoxType) => void, top: boolean) => {
+    const only = c.firstChild
+    if (top) {
+      if (to - from < 40 && PAGE_BREAK.test(doc.sliceString(from, to))) return box('page break')
+      if (only?.name === 'Image' && only.from === c.from && base + only.to === to && only.getChild('URL')) return box('image')
+      // Markdown calls `<a><picture>…` a paragraph, because more follows the first tag on its line.
+      if (only?.name === 'HTMLTag' && only.from === c.from) for (let k: SyntaxNode | null = only; k; k = k.nextSibling) {
+        if (k.name === 'HTMLTag' && MEDIA.test(doc.sliceString(base + k.from, base + Math.min(k.to, k.from + 12)))) return box('html')
+      }
+    }
+    const first = doc.lineAt(from)
+    if (to <= first.to) return fill(from, to, ctx)
+    fill(from, to, { ...ctx, para: from })
+    for (let k = only; k; k = k.nextSibling) {
+      if (k.name === 'HardBreak' || k.name === 'QuoteMark') continue
+      const a = doc.lineAt(base + k.from).number, b = doc.lineAt(base + k.to).number
+      if (a < b) for (let n = a; n <= b; n++) { const l = lines.get(n); if (l) l.crossed = true }
+    }
   }
-  walk(tree.topNode, 0, 0, true)
+
+  for (const b of blocks) {
+    base = b.from
+    tree = b.tree
+    if (tree.topNode) read(tree.topNode, 0, 0, true)
+  }
   return { lines, boxes }
 }
 
@@ -157,8 +248,9 @@ const TAGS: Record<string, string> = {
   small: 't-small', code: 't-code', span: 't-span',
 }
 
-/** Inline marks between two positions of the same line. `delta` is subtracted from every position. */
-export function readInline(tree: Tree, slice: (from: number, to: number) => string, from: number, to: number, delta = 0): Inline {
+/** Inline marks between two positions of the same line. `delta` is subtracted from every position.
+ * With `raw`, every HTML tag is marked as such, instead of being read as a style. */
+export function readInline(tree: Tree, slice: (from: number, to: number) => string, from: number, to: number, delta = 0, raw = false): Inline {
   const marks: Mark[] = [], hides: Hide[] = []
   const mark = (a: number, b: number, cls: string, href?: string) => {
     a = Math.max(a, from); b = Math.min(b, to)
@@ -224,7 +316,7 @@ export function readInline(tree: Tree, slice: (from: number, to: number) => stri
         case 'HTMLTag': {
           const m = /^<(\/?)([a-z][\w-]*)[^>]*?(\/?)>$/i.exec(slice(a, b))
           const tag = m?.[2].toLowerCase() ?? ''
-          if (!m || m[3] || !TAGS[tag]) { mark(a, b, 't-tag'); break }
+          if (!m || m[3] || raw || !TAGS[tag]) { mark(a, b, 't-tag'); break }
           if (!m[1]) { open.push({ tag, from: a, to: b }); break }
           let i = open.length - 1
           while (i >= 0 && open[i].tag !== tag) i--

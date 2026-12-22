@@ -14,10 +14,10 @@ export function renderPages(l: Layout): string {
     const bullet = first && u.prefix.bullet
       ? `<span class="hang bullet" style="width:${m.listIndent}px;margin-left:${-m.listIndent}px">${escapeHTML(u.prefix.bullet)}</span>` : ''
     const rule = u.kind === 'hr' ? ' rule' : ''
-    const text = !u.justify || u.n < 2 ? renderLine(u, from, to)
+    const text = !u.justify || u.info!.n < 2 ? renderLine(u, from, to)
       : typesetLines(u).filter(l => l.from >= from && l.to <= to)
         .map(l => `<span style="word-spacing:${l.spacing}px">${renderLine(u, l.from, l.to)}</span>`).join('<br>')
-    const pinned = u.justify && u.n > 1 ? ' pinned' : ''
+    const pinned = u.justify && u.info!.n > 1 ? ' pinned' : ''
     return `<div class="${u.cls}${top}${rule}${pinned}" style="padding-left:${u.indent}px;text-indent:${first ? u.first : 0}px">${bullet}${text || (u.kind === 'sep' || u.kind === 'tail' ? '' : '<br>')}</div>`
   }
   l.units.forEach((u, i) => {

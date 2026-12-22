@@ -122,6 +122,8 @@ button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--
 .box-content > :first-child { margin-top: 0 }
 .box-content > :last-child { margin-bottom: 0 }
 .box-content img { max-width: 100%; height: auto; vertical-align: top; max-height: calc(var(--page-h) - 2 * var(--my)); object-fit: contain; object-position: left }
+.box-content figure { margin: 0 }
+.box-content figcaption { color: var(--soft); font-size: .9em }
 .box-content hr { border: 0; border-top: 1px solid var(--faint) }
 .box-content a { color: var(--blue) }
 .box-content table { border-collapse: collapse; width: 100%; font-size: .94em }

@@ -18,6 +18,7 @@ The packaged app registers for `.md` and `.markdown` files. Builds are not signe
 
 - **Control characters** (`*`, `**`, `` ` ``, link addresses, small inline HTML tags) are hidden until the cursor touches them. The line they are on may then run past the right margin. No other line moves and page breaks stay put.
 - **Block marks** (`#`, `>`, `-`) hang to the left of the text and take up no width.
+- **Paragraphs that start with a tag and contain a picture**, such as `<a><picture>…</picture></a>`, count as HTML blocks. Markdown between the tags still works.
 - **HTML blocks, tables, standalone images, comments and front matter** open their source in a box on top of the page. The rendered version keeps its place and height until the box closes. Escape or moving the cursor out closes it.
 - **Return** inserts a blank line and so starts a new paragraph. Shift-Return makes a line break (`\` at the end of the line).
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
@@ -32,30 +33,42 @@ The markdown text in the CodeMirror editor is the only document state.
 | File | Role |
 |:--|:--|
 | `src/markdown.ts` | Parses the text into lines, boxes and inline marks |
-| `src/units.ts` | Combines those with cached measurements |
+| `src/units.ts` | Combines those with cached measurements into units, one per line or box |
 | `src/measure.ts` | Typesets each line without control characters on a hidden sheet, and reads its line breaks |
 | `src/paginate.ts` | Page breaking: widows, orphans, headings, forced breaks. No DOM |
-| `src/layout.ts` | Reruns the above on each change and draws the gaps between sheets |
+| `src/layout.ts` | Updates the above after each change and draws the gaps between sheets |
+| `src/settle.ts` | Measures the parts far from the screen in the background |
 | `src/reveal.ts` | Hides and shows control characters, pinning line breaks to the measured ones |
 | `src/sourcebox.ts` | The floating source editor |
 | `src/print.ts` | Printed pages and PDF, from the same layout |
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
 | `electron/` | Windows, menus, dialogs, file access. `bridge.ts` has the types both sides share |
 
+An edit costs about the same in a long document as in a short one:
+
+- Only blocks whose syntax tree changed are read and measured again. Units do not know their position, so the others are reused as they are.
+- When a lot changes at once (opening a file, changing the margins), the part on screen is measured immediately and the rest is estimated at first. The page count can change until the background work is done.
+- The end-to-end tests make random edits and compare the layout with one built from scratch.
+
 It uses Electron because page breaks depend on the browser engine's text layout. Bundling Chromium and the fonts gives the same breaks on every machine.
 
 ## Tests
 
 ```bash
-pnpm test         # page breaking
+pnpm test     # page breaking and parsing
 pnpm e2e      # the editor, in Chromium
-pnpm e2e:app  # the desktop app
+pnpm e2e:app  # the desktop app (on Linux without a display: xvfb-run)
+pnpm perf     # how long every operation takes, on ten difficult documents
+pnpm test:all # all of these
 ```
 
-The last two run TypeScript directly, which needs Node 22.18 or later. The editor tests use Playwright’s Chromium: `pnpm playwright install chromium`.
+`pnpm perf` prints a table and fails if an operation exceeds its limit in `test/perf.ts`. Typing has to fit in one 60 Hz frame (16 ms). `pnpm perf novel` measures one document only, and `PERF_SLACK=2` doubles the limits for a slow machine. Close other programs first.
+
+The last three run TypeScript directly, which needs Node 22.18 or later. The editor tests use Playwright’s Chromium: `pnpm playwright install chromium`.
 
 ## Known limits
 
 - A table, image or HTML block never splits. One taller than a page is cut off at the bottom of that page.
 - Justified text has no hyphenation, so narrow columns can get wide spaces.
+- A single paragraph of many thousands of words responds more slowly (25 to 50 ms per keystroke at 14,000 words), because it is redrawn as a whole.
 - Footnotes and maths are shown as plain text.

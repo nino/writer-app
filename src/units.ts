@@ -1,14 +1,13 @@
-/** Turns the document into measured units, one per source line or per box. */
+/** Turns source lines into units: one per line, or one per box. A unit does not
+ * know where it is in the document, so it can be kept when text before it changes. */
 import type { Text } from '@codemirror/state'
-import type { Tree } from '@lezer/common'
 import type { Metrics } from './settings'
 import type { Flow } from './paginate'
-import { readStructure, readPrefix, readInline, countWords, type Inline, type BoxType, type Prefix, type LineCtx } from './markdown'
-import { renderBox } from './boxes'
+import { readStructure, readPrefix, readInline, countWords, type Block, type Inline, type BoxType, type Prefix, type LineCtx, type BoxRange, type Span } from './markdown'
 
 export interface Box { type: BoxType; html: string }
 
-/** What is known about a line of text, independent of where it is. Shared between identical lines. */
+/** What is known about a line of text. Shared between identical lines. */
 export interface Info {
   /** Number of typeset lines, 0 until measured. */
   n: number
@@ -22,9 +21,10 @@ export interface Info {
 
 export type Kind = 'p' | 'h' | 'code' | 'fence' | 'hr' | 'dim' | 'empty' | 'sep' | 'tail' | 'box'
 
+/** Never changed after creation; measuring makes a new one. */
 export interface Unit extends Flow {
-  from: number
-  to: number
+  /** Length of the source. */
+  len: number
   kind: Kind
   cls: string
   indent: number
@@ -33,9 +33,13 @@ export interface Unit extends Flow {
   first: number
   justify: boolean
   prefix: Prefix
+  /** The source text. */
   text: string
+  /** False while `n` or `h` is only an estimate. */
+  ready: boolean
   info?: Info
-  group?: { from: number; to: number }
+  /** Range of the surrounding code block, relative to the start of the unit. */
+  group?: Span
   box?: Box
 }
 
@@ -43,96 +47,104 @@ const NO_PREFIX: Prefix = { length: 0, bullet: '', task: -1 }
 const NO_INLINE: Inline = { marks: [], hides: [] }
 
 let cache = new Map<string, Info>()
-export const clearInfo = () => { cache = new Map() }
+let chars = 0
+/** Forgets the measurements, but not what the text says. */
+export const clearInfo = () => {
+  const old = cache
+  cache = new Map()
+  for (const [k, { words, inline }] of old) cache.set(k, { n: 0, words, inline })
+}
 
-export interface OpenBox { from: number; to: number; h: number; box: Box; breakAfter?: boolean }
+export interface OpenBox extends Span { h: number; box: Box; breakAfter?: boolean }
 
-export function readUnits(doc: Text, tree: Tree, m: Metrics, open: OpenBox | null, front: { from: number; to: number } | null): Unit[] {
-  const { lines, boxes } = readStructure(tree, doc)
-  const slice = (a: number, b: number) => doc.sliceString(a, b)
-  if (front) boxes.unshift({ ...front, type: 'front matter' })
+/** Reads the source lines from `from` to `to`. `before` is the unit in front of them. */
+export function readUnits(doc: Text, blocks: readonly Block[], from: number, to: number, before: Unit | undefined, special: { open: OpenBox | null; front: Span | null }, m: Metrics): Unit[] {
+  const { lines, boxes } = readStructure(blocks, doc)
+  const { open, front } = special
+  if (front) boxes.push({ ...front, type: 'front matter' })
   if (open) boxes.push({ from: open.from, to: open.to, type: open.box.type })
-  boxes.sort((a, b) => a.from - b.from)
+  const boxAt = new Map<number, BoxRange>()
+  for (const b of boxes) boxAt.set(b.from, b)
 
   const units: Unit[] = []
-  let pos = 0, number = 0, box = 0, blanks = 0, skip = -1
-  for (const text of doc.iterLines()) {
+  let number = doc.lineAt(from).number, pos = from, blanks = 0, skip = -1
+  const last = doc.lineAt(to).number
+  for (const text of doc.iterLines(number, last + 1)) {
+    const start = pos, end = pos + text.length, n = number
+    pos = end + 1
     number++
-    const from = pos, to = pos + text.length
-    pos = to + 1
-    if (from <= skip) continue
-    while (box < boxes.length && boxes[box].from < from) box++
-    const b = boxes[box]
-    if (b && b.from === from) {
+    if (start <= skip) continue
+    const b = boxAt.get(start)
+    if (b) {
       skip = b.to
       blanks = 0
-      if (open && b.from === open.from) units.push({ ...boxUnit(open.from, open.to, open.box, open.h), breakAfter: open.breakAfter })
-      else {
-        const r = renderBox(b, doc, m)
-        const u = boxUnit(b.from, b.to, { type: b.type, html: r.html }, r.h)
-        u.breakAfter = b.type === 'page break'
-        units.push(u)
+      if (open && b.from === open.from) {
+        units.push({ ...boxUnit('', b.to - b.from, open.box, open.h), breakAfter: open.breakAfter })
+      } else {
+        const ghost = b.type === 'comment' || b.type === 'page break' || b.type === 'front matter'
+        units.push({ ...boxUnit(ghost ? '' : doc.sliceString(b.from, b.to), b.to - b.from, { type: b.type, html: '' }, ghost ? 0 : 6 * m.line), breakAfter: b.type === 'page break', ready: ghost })
       }
       continue
     }
-    const c = lines[number]
-    if (!c || (!text.trim() && c.kind === 'p')) {
+    const c = lines.get(n)
+    if (!c || (c.kind === 'p' && !/\S/.test(text))) {
       // Blank lines alternate between the space that separates two paragraphs and an empty paragraph.
-      const lead = units.length === 0 || (units[units.length - 1].kind === 'empty' && blanks === 0)
-      const last = to === doc.length
-      const kind: Kind = lead ? 'empty' : blanks % 2 ? 'empty' : last ? 'tail' : 'sep'
+      const prev = units.length ? units[units.length - 1] : before
+      const lead = !prev || (prev.kind === 'empty' && blanks === 0)
+      const kind: Kind = lead ? 'empty' : blanks % 2 ? 'empty' : end === doc.length ? 'tail' : 'sep'
       if (!lead) blanks++
-      units.push(blank(from, to, kind, m))
+      units.push(blank(text.length, kind, m))
       continue
     }
     blanks = 0
     let first = 0
-    if (m.firstLine && isPlain(c) && !(c.para && from > c.para.from)) {
+    if (m.firstLine && c.kind === 'p' && !c.quote && !c.list && (c.para < 0 || c.para >= start)) {
       // The first paragraph after a heading, list, table or empty line starts flush left.
-      const sep = units.at(-1), before = units.at(-2)
-      if (sep?.kind === 'sep' && before?.kind === 'p' && !before.indent) {
+      const sep = units[units.length - 1], prev = units[units.length - 2] ?? before
+      if (sep?.kind === 'sep' && prev?.kind === 'p' && !prev.indent) {
         first = m.firstLine
-        sep.h = 0
-        sep.cls += ' u-close'
+        units[units.length - 1] = { ...sep, h: 0, cls: sep.cls + ' u-close' }
       }
     }
-    units.push(lineUnit(from, to, text, c, tree, slice, m, first))
+    units.push(lineUnit(start, end, text, c, doc, m, first))
   }
   return units
 }
 
-const isPlain = (c: LineCtx) => c.kind === 'p' && !c.quote && !c.list
-
-function boxUnit(from: number, to: number, box: Box, h: number): Unit {
-  return { type: 'block', kind: 'box', from, to, box, h, n: 0, lh: 0, padTop: 0, cls: '', indent: 0, quote: 0, first: 0, justify: false, prefix: NO_PREFIX, text: '' }
+function boxUnit(text: string, len: number, box: Box, h: number): Unit {
+  return { type: 'block', kind: 'box', len, box, h, n: 0, lh: 0, padTop: 0, cls: '', indent: 0, quote: 0, first: 0, justify: false, prefix: NO_PREFIX, text, ready: true }
 }
 
-function blank(from: number, to: number, kind: Kind, m: Metrics): Unit {
-  const empty = kind === 'empty'
+function blank(len: number, kind: Kind, m: Metrics): Unit {
   return {
-    type: empty ? 'lines' : 'sep', kind, from, to, n: 1, lh: m.line, padTop: 0, h: kind === 'sep' ? m.sep : 0,
-    cls: `u u-${kind}`, indent: 0, quote: 0, first: 0, justify: false, prefix: NO_PREFIX, text: '',
+    type: kind === 'empty' ? 'lines' : 'sep', kind, len, n: 1, lh: m.line, padTop: 0, h: kind === 'sep' ? m.sep : 0,
+    cls: `u u-${kind}`, indent: 0, quote: 0, first: 0, justify: false, prefix: NO_PREFIX, text: '', ready: true,
   }
 }
 
-function lineUnit(from: number, to: number, text: string, c: LineCtx, tree: Tree, slice: (a: number, b: number) => string, m: Metrics, first: number): Unit {
+function lineUnit(from: number, to: number, text: string, c: LineCtx, doc: Text, m: Metrics, first: number): Unit {
   const prefix = readPrefix(text, c)
   const indent = c.quote * m.quoteIndent + c.list * m.listIndent
   const name = c.kind === 'h' ? `h${c.level}` : c.kind
-  const context = c.para ? '\u0000' + slice(c.para.from, c.para.to) + '\u0000' + (from - c.para.from) : ''
-  const key = `${name}|${indent}|${first}|${prefix.length}|${text}${context}`
+  const plain = c.kind === 'code' || c.kind === 'fence' || c.kind === 'dim' || c.kind === 'hr'
+  const read = () => plain ? NO_INLINE
+    : readInline(c.tree, (a, b) => doc.sliceString(c.base + a, c.base + b), from + prefix.length - c.base, to - c.base, from - c.base)
+  // Marks that come from another line are not evident from this line's text, so they join the key.
+  const crossing = c.crossed ? read() : undefined
+  const key = `${name}|${indent}|${first}|${prefix.length}|${crossing ? JSON.stringify(crossing) : ''}|${text}`
   let info = cache.get(key)
   if (!info) {
-    const plain = c.kind === 'code' || c.kind === 'fence' || c.kind === 'dim' || c.kind === 'hr'
-    const inline = plain ? NO_INLINE : readInline(tree, slice, from + prefix.length, to, from)
-    info = { n: 0, inline, words: plain ? 0 : countWords(text.slice(prefix.length)) }
-    if (cache.size > 40000) cache.clear()
+    info = { n: 0, inline: crossing ?? read(), words: plain ? 0 : countWords(text.slice(prefix.length)) }
+    if ((chars += text.length) > 10_000_000) { cache.clear(); chars = text.length }
     cache.set(key, info)
   }
   const head = c.kind === 'h' ? m.heads[c.level - 1] : null
   return {
-    type: 'lines', kind: c.kind, from, to, text, info, prefix, indent, quote: c.quote, first, justify: m.justify && c.kind === 'p', group: c.group,
-    n: info.n, h: 0,
+    type: 'lines', kind: c.kind, len: to - from, text, info, prefix, indent, quote: c.quote, first, justify: m.justify && c.kind === 'p',
+    group: c.group && { from: c.group.from - from, to: c.group.to - from },
+    // Until it is measured, a guess from the average width of a character.
+    n: info.n || Math.max(1, Math.ceil(((text.length - prefix.length) * m.fontSize * 0.46) / (m.contentW - indent))),
+    ready: info.n > 0, h: 0,
     lh: head ? head.line : c.kind === 'fence' ? Math.round(m.line / 2) : m.line,
     padTop: head ? head.padTop : 0,
     keepNext: !!head,

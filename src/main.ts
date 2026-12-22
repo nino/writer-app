@@ -7,8 +7,10 @@ import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/c
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
 import { computeMetrics, metricsCSS, DEFAULTS, PAPERS, FONTS, type Settings } from './settings'
 import { setSheet } from './measure'
-import { setBoxSheet, setImageBase, whenImageLoads } from './boxes'
-import { layoutField, openBox, separators, relayout, setMetrics, getMetrics, pageOf, pagesWritten } from './layout'
+import { clearInfo } from './units'
+import { setBoxSheet, setImageBase, whenStale, clearBoxes } from './boxes'
+import { layoutField, openBox, separators, relayout, staleBoxes, setMetrics, getMetrics, pageOf, pagesWritten } from './layout'
+import { settler, settleNow, settled } from './settle'
 import { reveal, clicks } from './reveal'
 import { sourceBox } from './sourcebox'
 import { writingKeys } from './keys'
@@ -34,10 +36,10 @@ function applyMetrics() {
 }
 
 /** Line breaks are only right once the real font is there. */
-const loadFonts = () => Promise.all(
-  ['400', 'italic 400', '700', 'italic 700'].flatMap(v => [`${v} 16px ${getMetrics().font}`, `${v} 16px 'IBM Plex Mono'`])
-    .map(f => document.fonts.load(f, 'aé–ő')),
-).catch(() => {})
+const SAMPLE = 'aé–ő'
+const faces = (font: string) => ['400', 'italic 400', '700', 'italic 700'].flatMap(v => [`${v} 16px ${font}`, `${v} 16px 'IBM Plex Mono'`])
+const fontsReady = (font: string) => faces(font).every(f => document.fonts.check(f, SAMPLE))
+const loadFonts = (font: string) => Promise.all(faces(font).map(f => document.fonts.load(f, SAMPLE))).catch(() => {})
 
 function applyZoom() {
   const desk = $('desk'), { pageW } = getMetrics()
@@ -60,7 +62,7 @@ let loading = false
 const makeState = (doc: string) => EditorState.create({
   doc,
   extensions: [
-    openBox, layoutField, separators, reveal, sourceBox, clicks, writingKeys,
+    openBox, layoutField, separators, settler, reveal, sourceBox, clicks, writingKeys,
     history(), search({ top: true }),
     keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
     EditorView.lineWrapping,
@@ -102,7 +104,8 @@ function changed() {
   dirty = true
   document.body.classList.add('typing')
   clearTimeout(draftTimer)
-  draftTimer = window.setTimeout(keepDraft, 400)
+  // Storing a long text takes a moment, so wait for a longer pause.
+  draftTimer = window.setTimeout(keepDraft, 400 + view.state.doc.length / 1500)
   if (handle && diskReady) {
     clearTimeout(diskTimer)
     diskTimer = window.setTimeout(() => save(), 1200)
@@ -113,7 +116,7 @@ function changed() {
 let shownTitle = ''
 function showSaved() {
   const field = $<HTMLInputElement>('name')
-  field.value = name
+  if (field.value !== name) field.value = name
   field.readOnly = !!handle
   $('saved').textContent = handle
     ? diskReady ? (dirty ? 'Saving…' : 'Saved') : 'Not connected'
@@ -301,10 +304,10 @@ function setUpPanel() {
     ;(settings as any)[f.name] = f.type === 'checkbox' ? f.checked : f.type === 'number' ? +f.value : f.value
     try { localStorage.setItem('foolscap.settings', JSON.stringify(settings)) } catch { /* not kept */ }
     custom()
+    const m = computeMetrics(settings)
+    if (!fontsReady(m.font)) await loadFonts(m.font)
     applyMetrics()
     applyZoom()
-    await loadFonts()
-    applyMetrics()
     view.dispatch({ effects: relayout.of(null) })
   })
   panel.onsubmit = e => e.preventDefault()
@@ -314,11 +317,22 @@ function setUpPanel() {
   panel.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); view.focus() } })
 }
 
-const printPages = () => { $('paper-out').innerHTML = renderPages(view.state.field(layoutField)) }
+function printPages() {
+  settleNow(view)
+  $('paper-out').innerHTML = renderPages(view.state.field(layoutField))
+  // Pictures that wait to be scrolled to would be missing on paper.
+  for (const img of $('paper-out').querySelectorAll('img')) img.loading = 'eager'
+}
+/** Waits for the pictures on the printed pages, but not forever. */
+const picturesLoaded = () => Promise.race([
+  Promise.all([...$('paper-out').querySelectorAll('img')].map(i => i.decode().catch(() => {}))),
+  new Promise(r => setTimeout(r, 10_000)),
+])
 const clearPages = () => $('paper-out').replaceChildren()
 
 async function exportPDF() {
   printPages()
+  await picturesLoaded()
   try { await files.desktop!.pdf(name) }
   catch (e) { notice(`Couldn’t export the PDF: ${(e as Error).message}`, [['OK', () => {}]]) }
   finally { clearPages() }
@@ -365,8 +379,8 @@ function setUpControls() {
     if (picked) openFile(picked)
   })
   $('save').onclick = () => saveCommand()
-  $('print').onclick = () => { printPages(); window.print() }
-  addEventListener('beforeprint', printPages)
+  $('print').onclick = async () => { printPages(); await picturesLoaded(); window.print() }
+  addEventListener('beforeprint', () => { if (!$('paper-out').firstChild) printPages() })
   addEventListener('afterprint', clearPages)
   if (files.embedded) { $('print').hidden = true; $('save').textContent = 'Copy markdown' }
   const nameField = $<HTMLInputElement>('name')
@@ -410,7 +424,7 @@ async function start() {
   const { desktop } = files
   const info = await desktop?.start()
   applyMetrics()
-  await loadFonts()
+  await loadFonts(getMetrics().font)
 
   let problem = ''
   let text = desktop ? '' : welcome
@@ -448,14 +462,20 @@ async function start() {
   }
 
   view = new EditorView({ parent: $('scaler'), state: makeState(text) })
-  whenImageLoads(() => view.dispatch({ effects: relayout.of(null) }))
+  whenStale(keys => view.dispatch({ effects: staleBoxes.of(keys) }))
   applyZoom()
   showCount()
   setUpPanel()
   setUpControls()
   if (desktop) setUpDesktop()
   showSaved()
-  if (import.meta.env.DEV || desktop) window.foolscap = { view, layoutField }
+  performance.mark('ready')
+  if (import.meta.env.DEV || import.meta.env.MODE === 'perf' || desktop) window.foolscap = {
+    view, layoutField,
+    settle: () => settleNow(view),
+    // A layout that owes nothing to earlier ones, for comparison.
+    fresh: () => { clearInfo(); clearBoxes(0); return settled(EditorState.create({ doc: view.state.doc, extensions: [openBox, layoutField] })).field(layoutField) },
+  }
   if (problem) notice(problem, [['OK', () => {}]])
   if (late) conflict()
   else if (diskReady && dirty) save()

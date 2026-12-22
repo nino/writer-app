@@ -5,7 +5,7 @@
 import { Annotation, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { EditorView, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, undo, redo } from '@codemirror/commands'
-import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, getMetrics } from './layout'
+import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, place, getMetrics } from './layout'
 import { pointerIsDown } from './reveal'
 
 /** Border and padding between the box's edge and its text. */
@@ -37,9 +37,10 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const { view } = this
     if (this.inner || !view.hasFocus || pointerIsDown(view) || view.state.field(openBox)) return
     const { from, to, head } = view.state.selection.main
-    const unit = unitAt(view.state, head)
-    if (!unit?.box || from < unit.from || to > unit.to) return
-    view.dispatch({ effects: setOpenBox.of({ from: unit.from, to: unit.to, h: unit.h, box: unit.box, breakAfter: unit.breakAfter }) })
+    const { u, from: start, to: end } = unitAt(view.state, head)
+    // A box that has not been measured yet opens as soon as it has.
+    if (!u.box || !u.ready || from < start || to > end) return
+    view.dispatch({ effects: setOpenBox.of({ from: start, to: end, h: u.h, box: u.box, breakAfter: u.breakAfter }) })
     this.open()
   }
 
@@ -65,6 +66,8 @@ export const sourceBox = ViewPlugin.fromClass(class {
         const here = inner.coordsAtPos(main.head, main.assoc || 1), edge = inner.coordsAtPos(dir < 0 ? 0 : inner.state.doc.length)
         if (here && edge && Math.abs(here.top - edge.top) > 5) return false
       } else if (main.head !== (dir < 0 ? 0 : inner.state.doc.length)) return false
+      // Front matter only counts at the very start of a file, so nothing can go in front of it.
+      if (dir < 0 && box.box.type === 'front matter') return false
       return leave(dir)
     }
     const inner = this.inner = new EditorView({
@@ -152,19 +155,20 @@ export const sourceBox = ViewPlugin.fromClass(class {
     if (!box) return
     this.tearDown()
     view.dispatch({ effects: setOpenBox.of(null) })
-    const { units } = view.state.field(layoutField)
+    const l = view.state.field(layoutField)
+    const text = (i: number) => l.units[i].kind !== 'sep' && l.units[i].kind !== 'tail'
     const { main } = view.state.selection
     const inside = main.head >= box.from && main.head <= box.to
     if (!dir && !inside) return
     // The source may have turned into several units, so search from its edges.
     let target = -1
     if (dir < 0) {
-      for (let i = unitIndexAt(units, box.from) - 1; i >= 0 && target < 0; i--) {
-        if (units[i].kind !== 'sep' && units[i].kind !== 'tail') target = units[i].to
+      for (let i = unitIndexAt(l, box.from) - 1; i >= 0 && target < 0; i--) {
+        if (text(i)) target = place(l, i).to
       }
     } else {
-      for (let i = unitIndexAt(units, box.to) + 1; i < units.length && target < 0; i++) {
-        if (units[i].kind !== 'sep' && units[i].kind !== 'tail') target = units[i].from
+      for (let i = unitIndexAt(l, box.to) + 1; i < l.units.length && target < 0; i++) {
+        if (text(i)) target = l.starts[i]
       }
     }
     if (target >= 0) view.dispatch({ selection: { anchor: target }, scrollIntoView: dir !== 0 })

@@ -1,5 +1,5 @@
 /** Lines of text as HTML, with control characters left out. */
-import type { Inline } from './markdown'
+import type { Inline, Mark } from './markdown'
 import type { Unit } from './units'
 
 export const escapeHTML = (s: string) =>
@@ -19,19 +19,36 @@ export function visibleRuns(inline: Inline, from: number, to: number): { from: n
   return runs
 }
 
-export function renderInline(text: string, inline: Inline, from: number, to: number): string {
-  let out = ''
+/** Elements for text between raw tags, where classes are not allowed. */
+const RAW_TAGS: Record<string, string> = { 't-em': 'em', 't-strong': 'strong', 't-del': 'del', 't-code': 'code', 't-link': 'a' }
+
+/** With `raw`, HTML tags that have no style of their own here are passed through as tags. */
+export function renderInline(text: string, inline: Inline, from: number, to: number, raw = false): string {
+  const { marks } = inline
+  if (!marks.length && !inline.hides.length) return escapeHTML(text.slice(from, to))
+  const cuts = [...new Set(marks.flatMap(m => [m.from, m.to]))].sort((a, b) => a - b)
+  // Marks sorted by start, and the ones around the current position.
+  const queue = [...marks].sort((a, b) => a.from - b.from)
+  let active: Mark[] = []
+  let q = 0, c = 0, out = ''
   for (const run of visibleRuns(inline, from, to)) {
-    const cuts = new Set([run.from, run.to])
-    for (const m of inline.marks) {
-      if (m.from > run.from && m.from < run.to) cuts.add(m.from)
-      if (m.to > run.from && m.to < run.to) cuts.add(m.to)
-    }
-    const at = [...cuts].sort((a, b) => a - b)
-    for (let i = 0; i < at.length - 1; i++) {
-      const cls = inline.marks.filter(m => m.from <= at[i] && m.to >= at[i + 1]).map(m => m.cls)
-      const s = escapeHTML(text.slice(at[i], at[i + 1]))
-      out += cls.length ? `<span class="${cls.join(' ')}">${s}</span>` : s
+    let at = run.from
+    while (at < run.to) {
+      while (c < cuts.length && cuts[c] <= at) c++
+      const end = Math.min(run.to, cuts[c] ?? run.to)
+      while (q < queue.length && queue[q].from <= at) active.push(queue[q++])
+      active = active.filter(m => m.to > at)
+      const part = text.slice(at, end)
+      if (raw && active.some(m => m.cls === 't-tag')) out += part
+      else {
+        const s = escapeHTML(part)
+        if (raw) out += active.reduceRight((t, m) => {
+          const tag = RAW_TAGS[m.cls]
+          return tag ? `<${tag}${m.href ? ` href="${escapeHTML(m.href)}"` : ''}>${t}</${tag}>` : t
+        }, s.replace(/\n/g, '<br>'))
+        else out += active.length ? `<span class="${active.map(m => m.cls).join(' ')}">${s}</span>` : s
+      }
+      at = end
     }
   }
   return out

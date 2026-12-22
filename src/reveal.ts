@@ -7,9 +7,8 @@
  * characters, so that revealing one does not shift the words before it. */
 import { StateEffect, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
-import { layoutField, unitIndexAt, getMetrics, unitAt } from './layout'
-import { lineBreaks, typesetLines } from './measure'
-import type { Unit } from './units'
+import { layoutField, unitIndexAt, getMetrics, unitAt, place } from './layout'
+import { lineBreaks, typesetLines, measureLines, measureBreaks } from './measure'
 
 class Break extends WidgetType {
   eq() { return true }
@@ -41,58 +40,61 @@ const conceal = Decoration.replace({})
 const control = Decoration.mark({ class: 'control' })
 
 function buildFor(state: EditorState, ranges: readonly { from: number; to: number }[], live: boolean): DecorationSet {
-  const { units, breakPos } = state.field(layoutField)
-  const gaps = new Set(breakPos)
+  const l = state.field(layoutField)
+  const { units, starts } = l
+  const gaps = new Set(l.breakPos)
   const { anchor, head } = state.selection.main
   const touches = (a: number, b: number) => live && ((head >= a && head <= b) || (anchor >= a && anchor <= b))
   const out: Range<Decoration>[] = []
   const m = getMetrics()
-  const done = new Set<Unit>()
 
+  const shown = new Set<number>()
   for (const r of ranges) {
-    for (let i = unitIndexAt(units, r.from); i < units.length && units[i].from <= r.to; i++) {
-      const u = units[i]
-      if (!u.info || done.has(u)) continue
-      done.add(u)
-      const { from, to } = u
-      const near = touches(from, to)
+    for (let i = unitIndexAt(l, r.from); i < units.length && starts[i] <= r.to; i++) if (units[i].info) shown.add(i)
+  }
+  const pinned = [...shown].map(i => units[i]).filter(u => u.justify || u.info!.inline.hides.length)
+  measureLines(pinned)
+  measureBreaks(pinned)
 
-      if (u.kind === 'fence' || u.kind === 'hr') {
-        const show = u.group ? touches(u.group.from, u.group.to) : near
-        if (to > from) out.push((show ? control : conceal).range(from, to))
-        if (!show && u.kind === 'hr') out.push(Decoration.line({ class: 'rule' }).range(from))
-        continue
-      }
+  for (const i of shown) {
+    const { u, from, to } = place(l, i)
+    const near = touches(from, to)
 
-      const text = from + u.prefix.length
-      if (u.prefix.length) {
-        const { bullet, task } = u.prefix
-        // Block markup hangs to the left of the text, so showing it moves nothing at all.
-        const show = bullet ? live && head === anchor && head >= from && head < text : near
-        const width = u.indent && bullet ? m.listIndent : m.hang
-        if (show) out.push(Decoration.mark({ class: 'hang control', attributes: { style: hangStyle(width) } }).range(from, text))
-        else if (bullet) out.push(Decoration.replace({ widget: new Bullet(bullet, width, task >= 0) }).range(from, text))
-        else out.push(conceal.range(from, text))
-      }
+    if (u.kind === 'fence' || u.kind === 'hr') {
+      const show = u.group ? touches(from + u.group.from, from + u.group.to) : near
+      if (to > from) out.push((show ? control : conceal).range(from, to))
+      if (!show && u.kind === 'hr') out.push(Decoration.line({ class: 'rule' }).range(from))
+      continue
+    }
 
-      const { marks, hides } = u.info.inline
-      for (const k of marks) out.push(Decoration.mark({ class: k.cls, attributes: k.href ? { 'data-href': k.href, title: k.href } : undefined }).range(from + k.from, from + k.to))
-      let end = 0
-      for (const h of hides) {
-        if (h.from < end) continue
-        end = h.to
-        out.push((touches(from + h.near, from + h.far) ? control : conceal).range(from + h.from, from + h.to))
+    const text = from + u.prefix.length
+    if (u.prefix.length) {
+      const { bullet, task } = u.prefix
+      // Block markup hangs to the left of the text, so showing it moves nothing at all.
+      const show = bullet ? live && head === anchor && head >= from && head < text : near
+      const width = u.indent && bullet ? m.listIndent : m.hang
+      if (show) out.push(Decoration.mark({ class: 'hang control', attributes: { style: hangStyle(width) } }).range(from, text))
+      else if (bullet) out.push(Decoration.replace({ widget: new Bullet(bullet, width, task >= 0) }).range(from, text))
+      else out.push(conceal.range(from, text))
+    }
+
+    const { marks, hides } = u.info!.inline
+    for (const k of marks) out.push(Decoration.mark({ class: k.cls, attributes: k.href ? { 'data-href': k.href, title: k.href } : undefined }).range(from + k.from, from + k.to))
+    let end = 0
+    for (const h of hides) {
+      if (h.from < end) continue
+      end = h.to
+      out.push((touches(from + h.near, from + h.far) ? control : conceal).range(from + h.from, from + h.to))
+    }
+    const stretched = u.justify && u.info!.n > 1
+    if (stretched) {
+      for (const l of typesetLines(u)) {
+        if (l.spacing && l.from < l.to) out.push(Decoration.mark({ attributes: { style: `word-spacing:${l.spacing}px` } }).range(from + l.from, from + l.to))
       }
-      const stretched = u.justify && u.n > 1
-      if (stretched) {
-        for (const l of typesetLines(u)) {
-          if (l.spacing && l.from < l.to) out.push(Decoration.mark({ attributes: { style: `word-spacing:${l.spacing}px` } }).range(from + l.from, from + l.to))
-        }
-      }
-      if (hides.length || stretched) {
-        out.push(Decoration.line({ class: 'pinned' }).range(from))
-        for (const b of lineBreaks(u)) if (!gaps.has(from + b)) out.push(pin.range(from + b))
-      }
+    }
+    if (hides.length || stretched) {
+      out.push(Decoration.line({ class: 'pinned' }).range(from))
+      for (const b of lineBreaks(u)) if (!gaps.has(from + b)) out.push(pin.range(from + b))
     }
   }
   return Decoration.set(out, true)
@@ -140,9 +142,9 @@ export const clicks = EditorView.domEventHandlers({
   mousedown(e, view) {
     const t = e.target as HTMLElement
     if (t.closest('.task')) {
-      const u = unitAt(view.state, view.posAtDOM(t.closest('.task')!))
-      if (!u || u.prefix.task < 0) return false
-      const at = u.from + u.prefix.task
+      const { u, from } = unitAt(view.state, view.posAtDOM(t.closest('.task')!))
+      if (u.prefix.task < 0) return false
+      const at = from + u.prefix.task
       view.dispatch({ changes: { from: at, to: at + 1, insert: view.state.sliceDoc(at, at + 1) === ' ' ? 'x' : ' ' }, userEvent: 'input.toggle' })
       e.preventDefault()
       return true

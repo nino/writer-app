@@ -17,7 +17,9 @@
     "dist": "pnpm build && electron-builder",
     "test": "vitest run",
     "e2e": "node test/e2e.ts",
-    "e2e:app": "pnpm bundle && node test/app.ts"
+    "perf": "node test/perf.ts",
+    "e2e:app": "pnpm bundle && node test/app.ts",
+    "test:all": "pnpm typecheck && pnpm test && pnpm e2e && pnpm e2e:app && pnpm perf"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",
