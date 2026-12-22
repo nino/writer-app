@@ -1,0 +1,77 @@
+{
+  "name": "foolscap",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "e2e": "node test/e2e.mjs",
+    "app": "vite build && electron .",
+    "e2e:app": "vite build && node test/app.mjs",
+    "dist": "npm run build && electron-builder"
+  },
+  "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.4",
+    "@fontsource-variable/source-sans-3": "^5.3.2",
+    "@fontsource-variable/source-serif-4": "^5.3.2",
+    "@fontsource/courier-prime": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@lezer/common": "^1.5.7",
+    "@lezer/markdown": "^1.8.3",
+    "dompurify": "^3.5.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2"
+  },
+  "main": "electron/main.cjs",
+  "description": "Write markdown on real pages",
+  "author": "Foolscap",
+  "build": {
+    "appId": "app.foolscap",
+    "productName": "Foolscap",
+    "files": [
+      "dist/**",
+      "electron/**"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown document",
+        "role": "Editor",
+        "rank": "Alternate"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "category": "Office",
+      "target": [
+        "AppImage"
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    }
+  }
+}

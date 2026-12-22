@@ -1,0 +1,203 @@
+const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeTheme } = require('electron')
+const fs = require('fs/promises')
+const path = require('path')
+const { pathToFileURL } = require('url')
+
+const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
+const isMac = process.platform === 'darwin'
+const FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
+
+/** Per window: the file it holds, the files it may touch, and whether it may close. */
+const windows = new Map()
+let quitting = false
+let nextId = 1
+
+const real = p => fs.realpath(p).catch(() => path.resolve(p))
+
+async function openWindow({ file = null, draft = null } = {}) {
+  if (file) {
+    file = path.resolve(file)
+    const target = await real(file)
+    for (const [win, s] of windows) {
+      if (s.file && (await real(s.file)) === target) { win.show(); return win }
+    }
+    app.addRecentDocument(file)
+  }
+  const first = windows.size === 0
+  const near = BrowserWindow.getFocusedWindow()?.getBounds()
+  const win = new BrowserWindow({
+    width: 980, height: 1040, minWidth: 420, minHeight: 320,
+    ...(near && { x: near.x + 24, y: near.y + 24 }),
+    title: file ? path.basename(file) : 'Untitled',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#191b1a' : '#cfd2cc',
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
+  })
+  const state = {
+    file, allowed: new Set(file ? [file] : []), mayClose: false,
+    // The first untitled window continues the last draft; later ones start their own.
+    draft: draft ?? (first || file ? 'main' : `${Date.now()}-${nextId++}`), first,
+  }
+  windows.set(win, state)
+  if (file) win.setRepresentedFilename(file)
+  win.on('closed', () => windows.delete(win))
+  win.on('close', e => {
+    if (state.mayClose || win.webContents.isCrashed()) return
+    e.preventDefault()
+    win.webContents.send('command', 'close')
+  })
+  win.webContents.on('will-navigate', e => e.preventDefault())
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  if (DEV) win.loadURL(DEV)
+  else win.loadFile(path.join(__dirname, '../dist/index.html'))
+  return win
+}
+
+const winOf = e => BrowserWindow.fromWebContents(e.sender)
+const stateOf = e => windows.get(winOf(e))
+function check(e, file) {
+  if (!stateOf(e)?.allowed.has(file)) throw new Error('This window has no access to that file.')
+}
+function setFile(win, file) {
+  const s = windows.get(win)
+  s.file = file
+  s.allowed.add(file)
+  win.setRepresentedFilename(file)
+  app.addRecentDocument(file)
+}
+
+const handlers = {
+  start: e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first } },
+  read: async (e, file) => {
+    check(e, file)
+    const text = await fs.readFile(file, 'utf8')
+    return { text, mtime: (await fs.stat(file)).mtimeMs, base: pathToFileURL(file).href }
+  },
+  mtime: async (e, file) => { check(e, file); return (await fs.stat(file)).mtimeMs },
+  write: async (e, file, text) => {
+    check(e, file)
+    await fs.writeFile(file, String(text))
+    return (await fs.stat(file)).mtimeMs
+  },
+  saveAs: async (e, name) => {
+    const win = winOf(e), s = stateOf(e)
+    const folder = s.file ? path.dirname(s.file) : app.getPath('documents')
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(folder, path.basename(String(name))), filters: FILTERS })
+    if (r.canceled) return null
+    setFile(win, r.filePath)
+    return { path: r.filePath, base: pathToFileURL(r.filePath).href }
+  },
+  open: async e => {
+    const r = await dialog.showOpenDialog(winOf(e), { filters: FILTERS, properties: ['openFile', 'multiSelections'] })
+    for (const f of r.filePaths) await openWindow({ file: f })
+  },
+  openDropped: (_e, file) => { if (/\.(md|markdown|txt)$/i.test(file)) return openWindow({ file }) },
+  newWindow: (_e, draft) => { openWindow({ draft: draft ? String(draft) : null }) },
+  title: (e, name, edited) => {
+    const win = winOf(e)
+    win.setTitle(edited && !isMac ? `${name} (edited)` : name)
+    win.setDocumentEdited(!!edited)
+  },
+  confirmClose: async (e, name) => {
+    const r = await dialog.showMessageBox(winOf(e), {
+      type: 'warning', message: `Do you want to save “${name}”?`, detail: 'It isn’t in a file yet. If you don’t save it, the text is lost.',
+      buttons: ['Save…', 'Cancel', 'Don’t save'], defaultId: 0, cancelId: 1,
+    })
+    return ['save', 'cancel', 'discard'][r.response]
+  },
+  close: e => {
+    stateOf(e).mayClose = true
+    winOf(e).close()
+    if (quitting) setImmediate(() => app.quit())
+  },
+  stay: () => { quitting = false },
+  pdf: async (e, name) => {
+    const win = winOf(e), s = stateOf(e)
+    const folder = s.file ? path.dirname(s.file) : app.getPath('documents')
+    const r = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(folder, path.basename(String(name)).replace(/\.\w+$/, '') + '.pdf'),
+      filters: [{ name: 'PDF', extensions: ['pdf'] }],
+    })
+    if (r.canceled) return null
+    await fs.writeFile(r.filePath, await win.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true }))
+    return r.filePath
+  },
+}
+for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f)
+
+function buildMenu() {
+  const send = command => (_i, win) => win?.webContents.send('command', command)
+  const item = (label, accelerator, command) => ({ label, accelerator, click: send(command) })
+  const openAny = async () => {
+    const r = await dialog.showOpenDialog({ filters: FILTERS, properties: ['openFile', 'multiSelections'] })
+    for (const f of r.filePaths) openWindow({ file: f })
+  }
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(isMac ? [{ role: 'appMenu' }] : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New', accelerator: 'CmdOrCtrl+N', click: () => openWindow() },
+        { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: openAny },
+        ...(isMac ? [{ role: 'recentDocuments', submenu: [{ role: 'clearRecentDocuments' }] }] : []),
+        { type: 'separator' },
+        item('Save', 'CmdOrCtrl+S', 'save'),
+        item('Save As…', 'CmdOrCtrl+Shift+S', 'saveAs'),
+        { type: 'separator' },
+        item('Page Setup…', 'CmdOrCtrl+Shift+P', 'setup'),
+        item('Export as PDF…', 'CmdOrCtrl+Shift+E', 'pdf'),
+        item('Print…', 'CmdOrCtrl+P', 'print'),
+        { type: 'separator' },
+        isMac ? { role: 'close' } : { role: 'quit' },
+      ],
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        item('Undo', 'CmdOrCtrl+Z', 'undo'),
+        item('Redo', isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', 'redo'),
+        { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+        { type: 'separator' },
+        item('Find…', 'CmdOrCtrl+F', 'find'),
+      ],
+    },
+    { label: 'View', submenu: [{ role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'reload' }, { role: 'toggleDevTools' }])] },
+    { role: 'windowMenu' },
+  ]))
+}
+
+// ---- opening files from the system
+
+const fromArgs = (argv, cwd) => argv.slice(app.isPackaged ? 1 : 2)
+  .filter(a => /\.(md|markdown|txt)$/i.test(a)).map(a => path.resolve(cwd, a))
+const waiting = []
+let ready = false
+
+app.on('open-file', (e, file) => { // macOS: Finder, the Dock and Open Recent
+  e.preventDefault()
+  if (ready) openWindow({ file })
+  else waiting.push(file)
+})
+
+if (process.env.FOOLSCAP_PROFILE) app.setPath('userData', process.env.FOOLSCAP_PROFILE)
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('second-instance', (_e, argv, cwd) => {
+    const list = fromArgs(argv, cwd)
+    if (list.length) list.forEach(file => openWindow({ file }))
+    else openWindow()
+  })
+  app.whenReady().then(async () => {
+    buildMenu()
+    ready = true
+    const list = [...waiting, ...fromArgs(process.argv, process.cwd())]
+    if (!list.length) openWindow()
+    for (const file of list) await openWindow({ file })
+  })
+}
+app.on('activate', () => { if (ready && !windows.size) openWindow() })
+app.on('before-quit', () => { quitting = true })
+app.on('window-all-closed', () => { if (!isMac || quitting) app.quit() })

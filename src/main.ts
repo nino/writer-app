@@ -1,0 +1,476 @@
+import './fonts.css'
+import './style.css'
+import welcome from './welcome.md?raw'
+import { EditorState } from '@codemirror/state'
+import { EditorView, keymap } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands'
+import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
+import { computeMetrics, metricsCSS, DEFAULTS, PAPERS, FONTS, type Settings } from './settings'
+import { setSheet } from './measure'
+import { setBoxSheet, setImageBase, whenImageLoads } from './boxes'
+import { layoutField, openBox, separators, relayout, setMetrics, getMetrics, pageOf, pagesWritten } from './layout'
+import { reveal, clicks } from './reveal'
+import { sourceBox } from './sourcebox'
+import { writingKeys } from './keys'
+import { renderPages } from './print'
+import * as files from './files'
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
+
+// ---- page setup
+
+const settings: Settings = { ...DEFAULTS }
+try { Object.assign(settings, JSON.parse(localStorage.getItem('foolscap.settings') ?? '{}')) } catch { /* defaults */ }
+
+const sheetCSS = document.head.appendChild(document.createElement('style'))
+setSheet($('measure'))
+setBoxSheet($('measure'))
+
+function applyMetrics() {
+  const m = computeMetrics(settings)
+  sheetCSS.textContent = metricsCSS(m)
+  setMetrics(m)
+}
+
+/** Line breaks are only right once the real font is there. */
+const loadFonts = () => Promise.all(
+  ['400', 'italic 400', '700', 'italic 700'].flatMap(v => [`${v} 16px ${getMetrics().font}`, `${v} 16px 'IBM Plex Mono'`])
+    .map(f => document.fonts.load(f, 'aé–ő')),
+).catch(() => {})
+
+function applyZoom() {
+  const desk = $('desk'), { pageW } = getMetrics()
+  const fit = Math.min(1, desk.clientWidth / (pageW + 24))
+  const z = settings.zoom === 'fit' ? fit : (+settings.zoom || 100) / 100
+  $('scaler').style.cssText = `width:${desk.clientWidth / z}px;height:${desk.clientHeight / z}px;transform:scale(${z});--z:${z}`
+  view?.requestMeasure()
+}
+
+// ---- editor
+
+let view: EditorView
+let name = 'Welcome.md'
+let dirty = false
+let mtime = 0
+let handle: files.Handle | null = null
+let diskReady = false // whether we hold permission to write to `handle`
+let loading = false
+
+const makeState = (doc: string) => EditorState.create({
+  doc,
+  extensions: [
+    openBox, layoutField, separators, reveal, sourceBox, clicks, writingKeys,
+    history(), search({ top: true }),
+    keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
+    EditorView.lineWrapping,
+    EditorView.contentAttributes.of({ class: 'typo', spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', 'aria-label': 'Document' }),
+    EditorView.scrollMargins.of(() => ({ top: 72, bottom: 72 })),
+    EditorView.updateListener.of(u => {
+      if (u.docChanged && !loading) changed()
+      if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
+    }),
+  ],
+})
+
+function showCount() {
+  const l = view.state.field(layoutField)
+  const total = l.breaks.length + 1
+  $('count').innerHTML = `<b>${pagesWritten(l).toFixed(1)}</b> pages <span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span>${l.words.toLocaleString('en')} words</span>`
+}
+
+function setText(text: string) {
+  loading = true
+  view.setState(makeState(text))
+  loading = false
+  showCount()
+}
+
+// ---- saving
+
+let draftTimer = 0, diskTimer = 0, draftFailed = false
+function keepDraft() {
+  clearTimeout(draftTimer)
+  // Once the text is safely in a file, the desktop app needs no second copy of it.
+  if (files.desktop && handle && !dirty) return files.dropDraft()
+  const ok = files.storeDraft({ name, text: view.state.doc.toString(), dirty, mtime })
+  if (!ok && !draftFailed && !files.embedded) notice('No local draft is being kept, because storage is full or blocked. Save to a file so nothing is lost.', [['OK', () => {}]])
+  draftFailed = !ok
+}
+
+function changed() {
+  dirty = true
+  document.body.classList.add('typing')
+  clearTimeout(draftTimer)
+  draftTimer = window.setTimeout(keepDraft, 400)
+  if (handle && diskReady) {
+    clearTimeout(diskTimer)
+    diskTimer = window.setTimeout(() => save(), 1200)
+  }
+  showSaved()
+}
+
+let shownTitle = ''
+function showSaved() {
+  const field = $<HTMLInputElement>('name')
+  field.value = name
+  field.readOnly = !!handle
+  $('saved').textContent = handle
+    ? diskReady ? (dirty ? 'Saving…' : 'Saved') : 'Not connected'
+    : dirty ? 'Draft, not in a file yet' : ''
+  const title = `${name}\n${dirty}`
+  if (files.desktop && title !== shownTitle) files.desktop.title(name, dirty)
+  shownTitle = title
+}
+
+function setHandle(h: files.Handle | null) {
+  handle = h
+  if (h) name = h.name
+  setImageBase(h?.base)
+}
+
+let saving: Promise<void> = Promise.resolve()
+/** Saves run one after another, so an older text can never land on top of a newer one. */
+function save(force = false): Promise<void> {
+  return (saving = saving.then(() => doSave(force)))
+}
+async function doSave(force: boolean) {
+  clearTimeout(diskTimer)
+  const h = handle
+  if (!h) return
+  try {
+    if (!force && mtime && (await h.mtime()) !== mtime) return conflict()
+    const doc = view.state.doc
+    mtime = await h.write(doc.toString())
+    dirty = !view.state.doc.eq(doc)
+    if (dirty) changed()
+  } catch (e) {
+    notice(`Couldn’t save ${name}: ${(e as Error).message} Your text is still here and in the local draft.`, [['Try again', () => save(force)], ['Save as…', () => saveAs()], ['Dismiss', () => {}]])
+  }
+  keepDraft()
+  showSaved()
+}
+
+/** Resolves once the text is in a file, or the user has cancelled. */
+async function saveCommand(): Promise<void> {
+  if (handle) {
+    if (!diskReady && !(await connect())) return
+    return save()
+  }
+  if (files.canUseDisk) return saveAs()
+  const text = view.state.doc.toString()
+  if (files.embedded) {
+    try { await navigator.clipboard.writeText(text) } catch { return notice('The clipboard isn’t available here.', [['OK', () => {}]]) }
+    $('saved').textContent = 'Markdown copied'
+    return
+  }
+  files.download(name, text)
+  dirty = false
+  keepDraft()
+  showSaved()
+}
+
+async function saveAs() {
+  const h = await files.pickToSave(name)
+  if (!h) return
+  const untitled = !handle
+  setHandle(h)
+  diskReady = true
+  mtime = 0
+  await save(true)
+  if (files.desktop) {
+    // From here on the draft belongs to the file rather than to an untitled window.
+    if (untitled && !dirty) files.dropDraft()
+    files.useDraft('file:' + h.base)
+    keepDraft()
+  }
+}
+
+async function connect(): Promise<boolean> {
+  if (!handle || !(await handle.ready(true))) return false
+  diskReady = true
+  hideNotice()
+  await checkDisk()
+  showSaved()
+  return true
+}
+
+function conflict() {
+  clearTimeout(diskTimer)
+  notice(`${name} was changed by another program since it was last saved here.`, [
+    ['Keep this version', () => save(true)],
+    ['Load the other one', () => loadFromDisk()],
+  ])
+}
+
+async function loadFromDisk() {
+  const r = await handle!.read()
+  mtime = r.mtime
+  // Replace only what differs, so the cursor and undo history survive.
+  const { text } = r, old = view.state.doc.toString()
+  let a = 0, b = 0
+  while (a < text.length && a < old.length && text[a] === old[a]) a++
+  while (b < text.length - a && b < old.length - a && text[text.length - 1 - b] === old[old.length - 1 - b]) b++
+  loading = true
+  if (text !== old) view.dispatch({ changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) } })
+  loading = false
+  dirty = false
+  keepDraft()
+  showSaved()
+}
+
+/** Picks up edits made in other programs. */
+async function checkDisk() {
+  await saving
+  if (!handle || !diskReady) return
+  let now: number
+  try { now = await handle.mtime() } catch {
+    return notice(`${name} was moved or deleted. Your text is still here.`, [['Save as…', () => saveAs()], ['Dismiss', () => {}]])
+  }
+  if (now === mtime) { if (dirty) save(); return }
+  if (dirty) conflict()
+  else await loadFromDisk()
+}
+
+/** Runs `go`, which replaces the document, once nothing can be lost by it. */
+async function replaceDocument(go: () => void) {
+  if (handle && diskReady) {
+    if (dirty) await save()
+    if (!dirty) go()
+    return
+  }
+  if (!dirty) return go()
+  notice('This draft isn’t in a file yet.', [[files.embedded ? 'Copy the text' : 'Save it first', () => saveCommand()], ['Discard it', go], ['Cancel', () => {}]])
+}
+
+function adopt(text: string, newName: string, h: files.Handle | null, time: number) {
+  name = newName
+  setHandle(h)
+  diskReady = false
+  if (!h) files.forget()
+  mtime = time
+  dirty = false
+  setText(text)
+  keepDraft()
+  showSaved()
+  view.focus()
+}
+
+async function openFile(f: files.Handle | File) {
+  if (f instanceof File) return adopt(await files.readCopy(f), f.name, null, 0)
+  const { text, mtime } = await f.read()
+  adopt(text, f.name, f, mtime)
+  diskReady = await f.ready(true)
+  showSaved()
+}
+
+function notice(text: string, actions: [string, () => void][]) {
+  const el = $('notice')
+  el.replaceChildren(text, ...actions.map(([label, run]) => {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.textContent = label
+    b.onclick = () => { hideNotice(); run() }
+    return b
+  }))
+  el.hidden = false
+}
+const hideNotice = () => { $('notice').hidden = true }
+
+// ---- controls
+
+function setUpPanel() {
+  const panel = $<HTMLFormElement>('panel'), button = $('setup')
+  const options = (o: Record<string, { label: string }>) => Object.entries(o).map(([k, v]) => new Option(v.label, k))
+  $('paper').append(...options(PAPERS), new Option('Custom', 'custom'))
+  $('font').append(...options(FONTS))
+  const fields = [...panel.elements] as (HTMLInputElement | HTMLSelectElement)[]
+  for (const f of fields) {
+    if (f.type === 'checkbox') (f as HTMLInputElement).checked = !!settings[f.name as keyof Settings]
+    else f.value = String(settings[f.name as keyof Settings])
+  }
+  const custom = () => {
+    $('custom').hidden = settings.paper !== 'custom'
+    $('for-gap').hidden = settings.paragraphs === 'indent'
+    $('for-indent').hidden = settings.paragraphs !== 'indent'
+  }
+  custom()
+  panel.addEventListener('input', async e => {
+    const f = e.target as HTMLInputElement
+    if (f.type === 'number' && (f.value === '' || !f.checkValidity())) return
+    ;(settings as any)[f.name] = f.type === 'checkbox' ? f.checked : f.type === 'number' ? +f.value : f.value
+    try { localStorage.setItem('foolscap.settings', JSON.stringify(settings)) } catch { /* not kept */ }
+    custom()
+    applyMetrics()
+    applyZoom()
+    await loadFonts()
+    applyMetrics()
+    view.dispatch({ effects: relayout.of(null) })
+  })
+  panel.onsubmit = e => e.preventDefault()
+  const toggle = (show: boolean) => { panel.hidden = !show; button.setAttribute('aria-expanded', String(show)) }
+  button.onclick = () => toggle(panel.hidden === true)
+  addEventListener('pointerdown', e => { if (!panel.hidden && !panel.contains(e.target as Node) && e.target !== button) toggle(false) })
+  panel.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); view.focus() } })
+}
+
+const printPages = () => { $('paper-out').innerHTML = renderPages(view.state.field(layoutField)) }
+const clearPages = () => $('paper-out').replaceChildren()
+
+async function exportPDF() {
+  printPages()
+  try { await files.desktop!.pdf(name) }
+  catch (e) { notice(`Couldn’t export the PDF: ${(e as Error).message}`, [['OK', () => {}]]) }
+  finally { clearPages() }
+}
+
+/** The window is about to close: let it, unless text would be lost. */
+async function closeWindow() {
+  const d = files.desktop!
+  if (handle) {
+    if (dirty) await save()
+    await saving
+    if (dirty) return d.stay() // a notice says why
+  } else if (dirty && view.state.doc.length) {
+    const answer = await d.confirmClose(name)
+    if (answer === 'save') await saveCommand()
+    if (answer === 'cancel' || (answer === 'save' && dirty)) return d.stay()
+    files.dropDraft()
+  } else files.dropDraft()
+  clearTimeout(draftTimer)
+  closing = true
+  return d.close()
+}
+let closing = false
+
+function setUpDesktop() {
+  const d = files.desktop!
+  document.body.classList.add('desktop')
+  const inField = () => document.activeElement instanceof HTMLInputElement
+  const commands: Record<string, () => void> = {
+    save: saveCommand, saveAs, pdf: exportPDF, close: closeWindow,
+    print: () => $('print').click(),
+    setup: () => $('setup').click(),
+    find: () => openSearchPanel(view),
+    undo: () => { inField() ? document.execCommand('undo') : undo(view) },
+    redo: () => { inField() ? document.execCommand('redo') : redo(view) },
+  }
+  d.onCommand(c => commands[c]?.())
+}
+
+function setUpControls() {
+  $('new').onclick = () => files.desktop ? files.desktop.newWindow() : replaceDocument(() => adopt('', 'Untitled.md', null, 0))
+  $('open').onclick = () => files.desktop ? files.desktop.open() : replaceDocument(async () => {
+    const picked = await files.pickToOpen()
+    if (picked) openFile(picked)
+  })
+  $('save').onclick = () => saveCommand()
+  $('print').onclick = () => { printPages(); window.print() }
+  addEventListener('beforeprint', printPages)
+  addEventListener('afterprint', clearPages)
+  if (files.embedded) { $('print').hidden = true; $('save').textContent = 'Copy markdown' }
+  const nameField = $<HTMLInputElement>('name')
+  nameField.onchange = () => {
+    name = nameField.value.trim() || 'Untitled.md'
+    if (!/\.\w+$/.test(name)) name += '.md'
+    keepDraft()
+    showSaved()
+  }
+  nameField.onkeydown = e => { if (e.key === 'Enter') view.focus() }
+
+  if (!files.desktop) addEventListener('keydown', e => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+    if (e.key === 's') { e.preventDefault(); saveCommand() }
+    if (e.key === 'o') { e.preventDefault(); $('open').click() }
+  })
+  addEventListener('pointermove', () => document.body.classList.remove('typing'))
+  addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }, true)
+  // Links in rendered HTML must not navigate the app away; ⌘ or Ctrl opens them.
+  addEventListener('click', e => {
+    const a = (e.target as Element).closest?.('a[href]') as HTMLAnchorElement | null
+    if (!a) return
+    e.preventDefault()
+    if ((e.metaKey || e.ctrlKey) && /^(https?|mailto):/i.test(a.href)) open(a.href, '_blank', 'noopener')
+  }, true)
+  addEventListener('drop', e => {
+    const file = e.dataTransfer?.files[0]
+    if (!file) return
+    e.preventDefault()
+    e.stopPropagation()
+    if (files.desktop) files.desktop.openDropped(file)
+    else replaceDocument(() => openFile(file))
+  }, true)
+  addEventListener('focus', () => checkDisk())
+  addEventListener('pagehide', () => { if (!closing) keepDraft() })
+  document.addEventListener('visibilitychange', () => { if (document.hidden && !closing) keepDraft() })
+  new ResizeObserver(applyZoom).observe($('desk'))
+}
+
+async function start() {
+  const { desktop } = files
+  const info = await desktop?.start()
+  applyMetrics()
+  await loadFonts()
+
+  let problem = ''
+  let text = desktop ? '' : welcome
+  let disk: files.Handle | null = null
+  if (info?.file) {
+    disk = files.pathHandle(info.file)
+    try {
+      const r = await disk.read()
+      text = r.text
+      mtime = r.mtime
+      setHandle(disk)
+      diskReady = true
+      files.useDraft('file:' + disk.base)
+    } catch (e) {
+      problem = `Couldn’t open ${disk.name}: ${(e as Error).message}`
+      files.useDraft(info.draft)
+    }
+  } else if (info) files.useDraft(info.draft)
+
+  const draft = files.loadDraft()
+  let late = false
+  if (diskReady) {
+    // Changes that never reached the file, for example because the app was killed.
+    if (draft?.dirty && draft.text !== text) {
+      text = draft.text
+      dirty = true
+      late = draft.mtime !== mtime
+    }
+  } else if (draft) ({ name, text, dirty, mtime } = draft)
+  else if (desktop) {
+    let known = false
+    try { known = !!localStorage.getItem('foolscap.met'); localStorage.setItem('foolscap.met', '1') } catch { /* show it again */ }
+    if (known || problem) name = 'Untitled.md'
+    else text = welcome
+  }
+
+  view = new EditorView({ parent: $('scaler'), state: makeState(text) })
+  whenImageLoads(() => view.dispatch({ effects: relayout.of(null) }))
+  applyZoom()
+  showCount()
+  setUpPanel()
+  setUpControls()
+  if (desktop) setUpDesktop()
+  showSaved()
+  if (import.meta.env.DEV || desktop) (window as any).foolscap = { view, layoutField }
+  if (problem) notice(problem, [['OK', () => {}]])
+  if (late) conflict()
+  else if (diskReady && dirty) save()
+  if (desktop) {
+    view.focus()
+    if (info!.first) for (const id of files.strayDrafts()) desktop.newWindow(id)
+    return
+  }
+
+  if (draft?.mtime) {
+    handle = await files.recall()
+    if (handle) {
+      if (await handle.ready(false)) { diskReady = true; await checkDisk() }
+      else notice(`${name} is open, but this browser needs your permission to write to it again.`, [['Reconnect', () => { connect() }]])
+      showSaved()
+    }
+  }
+}
+start()

@@ -1,0 +1,158 @@
+/** Hides control characters, and shows the ones the cursor is touching.
+ *
+ * A line whose control characters are showing keeps the line breaks it has
+ * without them: every break is pinned with an explicit <br>, and wrapping is off. The extra
+ * characters push the end of that one line to the right and move nothing else.
+ * Justified text is pinned too, with the word spacing it has without control
+ * characters, so that revealing one does not shift the words before it. */
+import { StateEffect, type EditorState, type Range } from '@codemirror/state'
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { layoutField, unitIndexAt, getMetrics, unitAt } from './layout'
+import { lineBreaks, typesetLines } from './measure'
+import type { Unit } from './units'
+
+class Break extends WidgetType {
+  eq() { return true }
+  toDOM() {
+    const el = document.createElement('span')
+    el.append(document.createElement('br'))
+    return el
+  }
+  ignoreEvent() { return false }
+}
+
+class Bullet extends WidgetType {
+  constructor(readonly text: string, readonly width: number, readonly task: boolean) { super() }
+  eq(o: Bullet) { return o.text === this.text && o.width === this.width && o.task === this.task }
+  toDOM() {
+    const el = document.createElement('span')
+    el.className = 'hang bullet' + (this.task ? ' task' : '')
+    el.style.cssText = hangStyle(this.width)
+    el.textContent = this.text
+    return el
+  }
+  ignoreEvent() { return false }
+}
+
+export const hangStyle = (w: number) => `width:${w}px;margin-left:${-w}px`
+
+const pin = Decoration.widget({ widget: new Break(), side: -1 })
+const conceal = Decoration.replace({})
+const control = Decoration.mark({ class: 'control' })
+
+function buildFor(state: EditorState, ranges: readonly { from: number; to: number }[], live: boolean): DecorationSet {
+  const { units, breakPos } = state.field(layoutField)
+  const gaps = new Set(breakPos)
+  const { anchor, head } = state.selection.main
+  const touches = (a: number, b: number) => live && ((head >= a && head <= b) || (anchor >= a && anchor <= b))
+  const out: Range<Decoration>[] = []
+  const m = getMetrics()
+  const done = new Set<Unit>()
+
+  for (const r of ranges) {
+    for (let i = unitIndexAt(units, r.from); i < units.length && units[i].from <= r.to; i++) {
+      const u = units[i]
+      if (!u.info || done.has(u)) continue
+      done.add(u)
+      const { from, to } = u
+      const near = touches(from, to)
+
+      if (u.kind === 'fence' || u.kind === 'hr') {
+        const show = u.group ? touches(u.group.from, u.group.to) : near
+        if (to > from) out.push((show ? control : conceal).range(from, to))
+        if (!show && u.kind === 'hr') out.push(Decoration.line({ class: 'rule' }).range(from))
+        continue
+      }
+
+      const text = from + u.prefix.length
+      if (u.prefix.length) {
+        const { bullet, task } = u.prefix
+        // Block markup hangs to the left of the text, so showing it moves nothing at all.
+        const show = bullet ? live && head === anchor && head >= from && head < text : near
+        const width = u.indent && bullet ? m.listIndent : m.hang
+        if (show) out.push(Decoration.mark({ class: 'hang control', attributes: { style: hangStyle(width) } }).range(from, text))
+        else if (bullet) out.push(Decoration.replace({ widget: new Bullet(bullet, width, task >= 0) }).range(from, text))
+        else out.push(conceal.range(from, text))
+      }
+
+      const { marks, hides } = u.info.inline
+      for (const k of marks) out.push(Decoration.mark({ class: k.cls, attributes: k.href ? { 'data-href': k.href, title: k.href } : undefined }).range(from + k.from, from + k.to))
+      let end = 0
+      for (const h of hides) {
+        if (h.from < end) continue
+        end = h.to
+        out.push((touches(from + h.near, from + h.far) ? control : conceal).range(from + h.from, from + h.to))
+      }
+      const stretched = u.justify && u.n > 1
+      if (stretched) {
+        for (const l of typesetLines(u)) {
+          if (l.spacing && l.from < l.to) out.push(Decoration.mark({ attributes: { style: `word-spacing:${l.spacing}px` } }).range(from + l.from, from + l.to))
+        }
+      }
+      if (hides.length || stretched) {
+        out.push(Decoration.line({ class: 'pinned' }).range(from))
+        for (const b of lineBreaks(u)) if (!gaps.has(from + b)) out.push(pin.range(from + b))
+      }
+    }
+  }
+  return Decoration.set(out, true)
+}
+
+/** Sent when the pointer is released, to catch up with reveals held back during a drag. */
+export const settle = StateEffect.define<null>()
+
+export const reveal = ViewPlugin.fromClass(class {
+  deco: DecorationSet
+  pointer = false
+  gone = false
+  stop: () => void
+  constructor(readonly view: EditorView) {
+    this.deco = buildFor(view.state, view.visibleRanges, view.hasFocus)
+    // Revealing characters under a pressed pointer would turn a click into a small selection.
+    const down = (e: PointerEvent) => { this.pointer = e.button === 0 }
+    const up = () => {
+      if (!this.pointer) return
+      this.pointer = false
+      setTimeout(() => { if (!this.gone) view.dispatch({ effects: settle.of(null) }) })
+    }
+    view.contentDOM.addEventListener('pointerdown', down)
+    addEventListener('pointerup', up)
+    addEventListener('pointercancel', up)
+    this.stop = () => {
+      view.contentDOM.removeEventListener('pointerdown', down)
+      removeEventListener('pointerup', up)
+      removeEventListener('pointercancel', up)
+    }
+  }
+  update(u: ViewUpdate) {
+    const changed = u.startState.field(layoutField) !== u.state.field(layoutField)
+    if (this.pointer && !changed && !u.viewportChanged) return
+    if (changed || u.selectionSet || u.viewportChanged || u.focusChanged || u.transactions.some(t => t.effects.some(e => e.is(settle)))) {
+      this.deco = buildFor(u.state, u.view.visibleRanges, u.view.hasFocus)
+    }
+  }
+  destroy() { this.gone = true; this.stop() }
+}, { decorations: p => p.deco })
+
+export const pointerIsDown = (view: EditorView) => view.plugin(reveal)?.pointer ?? false
+
+export const clicks = EditorView.domEventHandlers({
+  mousedown(e, view) {
+    const t = e.target as HTMLElement
+    if (t.closest('.task')) {
+      const u = unitAt(view.state, view.posAtDOM(t.closest('.task')!))
+      if (!u || u.prefix.task < 0) return false
+      const at = u.from + u.prefix.task
+      view.dispatch({ changes: { from: at, to: at + 1, insert: view.state.sliceDoc(at, at + 1) === ' ' ? 'x' : ' ' }, userEvent: 'input.toggle' })
+      e.preventDefault()
+      return true
+    }
+    const link = t.closest<HTMLElement>('[data-href]')
+    if (link && (e.metaKey || e.ctrlKey) && /^(https?:|mailto:)/i.test(link.dataset.href!)) {
+      open(link.dataset.href, '_blank', 'noopener')
+      e.preventDefault()
+      return true
+    }
+    return false
+  },
+})

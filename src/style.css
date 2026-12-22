@@ -1,0 +1,163 @@
+:root {
+  color-scheme: light dark;
+  --desk: light-dark(#cfd2cc, #191b1a);
+  --paper: light-dark(#ffffff, #272a28);
+  --ink: light-dark(#1f2321, #dfe2dc);
+  --soft: light-dark(#5d645f, #a0a7a1);
+  --faint: light-dark(#8b928c, #868e88);
+  --line-c: light-dark(#d9dcd7, #414642);
+  --tint: light-dark(#f1f3ef, #313532);
+  --blue: light-dark(#2447a8, #9db4f5);
+  --mark: light-dark(#f8e58c, #6a5a14);
+  --edge: light-dark(#0002, #0008);
+  --ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+:root[data-theme=light] { color-scheme: light }
+:root[data-theme=dark] { color-scheme: dark }
+* { box-sizing: border-box }
+html, body { height: 100%; margin: 0 }
+body { background: var(--desk); color: var(--ink); font: 14px/1.4 var(--ui); overflow: hidden }
+[hidden] { display: none !important }
+
+/* ---- controls */
+#app { position: fixed; inset: 0 }
+#desk { position: absolute; inset: 0; overflow: hidden }
+#scaler { transform-origin: 0 0 }
+#bar {
+  position: absolute; inset: 0 14px auto 0; z-index: 5; padding: 8px 6px 8px 16px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px;
+  background: color-mix(in srgb, var(--desk) 92%, transparent); transition: opacity .3s;
+}
+.typing #bar:not(:focus-within) { opacity: .25 }
+.doc { display: flex; align-items: center; gap: 10px; min-width: 0 }
+/* The desktop app has a title bar and menus for these. */
+.desktop :is(#name, #new, #open, #save, #print) { display: none }
+#name { font: 600 14px var(--ui); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 5px; padding: 6px; margin-left: -6px; field-sizing: content; min-width: 90px; max-width: 40vw }
+#name:not(:read-only):hover, #name:not(:read-only):focus { border-color: var(--faint) }
+#saved { color: var(--soft); white-space: nowrap }
+nav { display: flex; flex-wrap: wrap }
+button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; border-radius: 5px; padding: 8px 10px; cursor: pointer }
+button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--ink) 10%, transparent) }
+:is(button, input, select):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px }
+#panel {
+  position: absolute; z-index: 6; top: 52px; right: 20px; width: min(320px, calc(100vw - 40px)); padding: 16px;
+  display: grid; gap: 14px; background: var(--paper); border-radius: 8px; box-shadow: 0 8px 30px var(--edge), 0 0 0 1px var(--line-c);
+}
+#panel label { display: grid; gap: 4px; color: var(--soft); font-size: 13px; align-content: end }
+#panel label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px }
+#panel .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+#panel :is(input, select) { font: 15px var(--ui); color: var(--ink); background: var(--tint); border: 1px solid var(--line-c); border-radius: 5px; padding: 7px 8px; width: 100%; height: 36px }
+#panel input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--blue) }
+#notice { position: absolute; z-index: 7; top: 60px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 14px; background: var(--ink); color: var(--paper); border-radius: 8px }
+#notice button { color: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 4px 6px; margin-left: 8px }
+#count { position: absolute; z-index: 4; right: 26px; bottom: 14px; padding: 7px 13px; border-radius: 99px; background: var(--paper); color: var(--soft); box-shadow: 0 0 0 1px var(--line-c); font-variant-numeric: tabular-nums; pointer-events: none }
+#count b { color: var(--ink); font-size: 16px }
+#count span { margin-left: 10px }
+
+
+/* ---- the desk and the sheets */
+#scaler .cm-editor { height: 100%; outline: none }
+#scaler .cm-scroller { font: inherit; line-height: inherit; overflow: auto; position: relative }
+#scaler .cm-content.typo {
+  flex: none; box-sizing: content-box; margin: 64px auto 72px; padding: var(--my) var(--mx);
+  background: var(--paper); caret-color: var(--blue); min-height: 0; box-shadow: 0 1px 6px var(--edge);
+}
+.gap, .filler { display: block; position: relative; user-select: none; cursor: text; text-align: left }
+.gap { text-indent: 0; z-index: 1; width: var(--page-w) }
+.gap-desk { position: absolute; bottom: var(--my); height: 28px; left: -12px; right: -12px; background: var(--desk) }
+.gap-desk::before, .gap-desk::after { content: ''; position: absolute; left: 12px; right: 12px; height: 5px }
+.gap-desk::before { top: 0; background: linear-gradient(var(--edge), transparent) }
+.gap-desk::after { bottom: 0; background: linear-gradient(transparent, var(--edge)); opacity: .5 }
+.gap-foot, .sheet-foot { position: absolute; font: 400 12px/16px var(--ui); color: var(--faint); text-align: center; left: 0; right: 0 }
+.gap-foot { bottom: calc(var(--my) + 28px + var(--my) / 2 - 8px) }
+.filler .gap-foot { bottom: calc(var(--my) / -2 - 8px) }
+
+/* ---- typeset text. Every inline style leaves line height alone, so all lines
+   of a block are equally tall and a block's height is lines × line height. */
+.typo { color: var(--ink); font-kerning: normal; hyphens: manual; tab-size: 4 }
+.typo .u, .typo .cm-line.u {
+  box-sizing: border-box; display: block; margin: 0; padding: 0; position: relative;
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; text-align: left;
+}
+.typo .u.pinned { white-space: pre }
+.typo .u :is(span, br) { line-height: 0 }
+.typo .u .hang { line-height: inherit }
+.typo .u .gap, .typo .u .gap span { line-height: 16px }
+/* CodeMirror's cursor placeholders must not make a line taller either. */
+.typo .u img.cm-widgetBuffer { height: .5em; vertical-align: baseline }
+.typo .u-sep, .typo .u-tail { overflow: hidden }
+.typo .u:is(.u-h1, .u-h2, .u-h3, .u-h4, .u-h5, .u-h6) { font-weight: 700 }
+.typo .u-h6 { color: var(--soft) }
+.typo .u-dim { color: var(--faint) }
+.typo .cm-line.u.u-code, .typo .u.u-code, .typo .cm-line.u.u-fence, .typo .u.u-fence {
+  font-family: 'IBM Plex Mono', monospace; font-size: .85em; background: var(--tint); padding-right: 12px; border-left: 12px solid var(--tint);
+}
+.typo .cm-line.u.u-fence, .typo .u.u-fence { font-size: 10px }
+.t-em { font-style: italic }
+.t-strong { font-weight: 700 }
+.t-del { text-decoration: line-through }
+.t-u { text-decoration: underline; text-underline-offset: .15em }
+.t-link { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .15em }
+.t-img { color: var(--soft); font-style: italic }
+.t-code { font-family: 'IBM Plex Mono', monospace; font-size: .85em; background: var(--tint); border-radius: 3px }
+.t-kbd { font-family: var(--ui); font-size: .8em; box-shadow: 0 0 0 1px var(--faint); border-radius: 3px }
+.t-mark { background: var(--mark) }
+.t-sub { font-size: .7em; vertical-align: sub }
+.t-sup { font-size: .7em; vertical-align: super }
+.t-small { font-size: .8em }
+.t-tag { color: var(--faint); font-family: 'IBM Plex Mono', monospace; font-size: .85em }
+.control, .control * { color: var(--faint); font-weight: 400; font-style: normal; text-decoration: none }
+/* Hangs left of the text and takes up no width, so it cannot cause a reflow. */
+.hang { display: inline-flex; justify-content: flex-end; white-space: pre; text-indent: 0 }
+.bullet { padding-right: .55em; color: var(--soft); font-variant-numeric: tabular-nums }
+.bullet.task { cursor: pointer }
+.u-quote::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--faint) }
+.rule::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--faint) }
+
+/* ---- rendered boxes */
+.box { position: relative; overflow: hidden; contain: paint; cursor: pointer }
+.box-ghost { overflow: visible; contain: none }
+.ghost-tag { position: absolute; right: calc(100% + 10px); top: -9px; font: 400 11px/18px var(--ui); color: var(--soft); background: var(--tint); border-radius: 4px; padding: 0 6px; white-space: nowrap }
+.box-content { display: flow-root; white-space: normal; overflow-wrap: anywhere }
+.box-content > :first-child { margin-top: 0 }
+.box-content > :last-child { margin-bottom: 0 }
+.box-content img { max-width: 100%; height: auto; vertical-align: top; max-height: calc(var(--page-h) - 2 * var(--my)); object-fit: contain; object-position: left }
+.box-content hr { border: 0; border-top: 1px solid var(--faint) }
+.box-content a { color: var(--blue) }
+.box-content table { border-collapse: collapse; width: 100%; font-size: .94em }
+.box-content :is(th, td) { padding: calc(var(--line) * .15) .7em; border-bottom: 1px solid var(--line-c); vertical-align: top; text-align: left }
+.box-content :is(th, td):first-child { padding-left: 0 }
+.box-content th { border-bottom-color: var(--soft) }
+.box-content summary { cursor: inherit }
+.no-image { color: var(--soft); font: 13px/1.5 var(--ui); display: inline-block; padding: 6px 10px; background: var(--tint) }
+
+.source-box {
+  position: absolute; z-index: 3; width: max-content; padding: 8px 12px;
+  background: var(--paper); border: 1px solid var(--blue); border-radius: 6px; box-shadow: 0 10px 34px var(--edge), 0 2px 6px var(--edge);
+}
+.source-label { position: absolute; right: 8px; bottom: calc(100% + 1px); font: 600 11px/18px var(--ui); color: var(--paper); background: var(--blue); padding: 0 8px; border-radius: 4px 4px 0 0 }
+#scaler .source-box .cm-editor { height: auto }
+.source-box .cm-content { font: 13px/21px 'IBM Plex Mono', monospace; padding: 0; caret-color: var(--blue) }
+.source-box .cm-line { padding: 0 }
+
+.cm-panels { font: 14px var(--ui) }
+#scaler .cm-panels.cm-panels-top { position: absolute; z-index: 5; top: 56px; left: 50%; right: auto; translate: -50%; width: min(560px, 94%); background: var(--paper); color: var(--ink); border: 0; border-radius: 8px; box-shadow: 0 8px 30px var(--edge), 0 0 0 1px var(--line-c) }
+#scaler .cm-panel.cm-search { padding: 10px 30px 10px 12px }
+#scaler .cm-searchMatch { background: var(--mark) }
+
+/* ---- hidden measuring sheet and print */
+#measure { position: absolute; left: -9999px; top: 0; visibility: hidden; contain: layout style }
+#paper-out { display: none }
+@media (max-width: 640px) {
+  #bar { padding-left: 12px } #saved { display: none } button { padding: 8px } #panel { top: 88px }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+@media print {
+  :root, :root[data-theme] { color-scheme: light; --paper: #fff }
+  html, body { height: auto; overflow: visible; background: none }
+  #app, #measure { display: none }
+  #paper-out { display: block; print-color-adjust: exact; -webkit-print-color-adjust: exact }
+  .sheet { position: relative; width: var(--page-w); height: var(--page-h); padding: var(--my) var(--mx); overflow: hidden; break-after: page }
+  .sheet:last-child { break-after: auto }
+  .sheet-foot { bottom: calc(var(--my) / 2 - 8px) }
+}

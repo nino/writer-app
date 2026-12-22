@@ -1,0 +1,117 @@
+export interface Settings {
+  paper: string
+  /** Used when paper is 'custom', in millimetres. */
+  customW: number
+  customH: number
+  /** Margins in millimetres. */
+  marginX: number
+  marginY: number
+  font: string
+  /** Font size in points. */
+  size: number
+  /** Line spacing as a multiple of the font size. */
+  leading: number
+  /** Space between paragraphs, in lines. */
+  gap: number
+  /** 'gap' separates paragraphs by space, 'indent' by indenting their first line. */
+  paragraphs: string
+  /** First-line indent, in ems. */
+  indent: number
+  justify: boolean
+  /** 'fit' or a percentage. */
+  zoom: string
+}
+
+export const PAPERS: Record<string, { label: string; w: number; h: number }> = {
+  a4: { label: 'A4', w: 210, h: 297 },
+  a5: { label: 'A5', w: 148, h: 210 },
+  b5: { label: 'B5', w: 176, h: 250 },
+  letter: { label: 'US Letter', w: 215.9, h: 279.4 },
+  legal: { label: 'US Legal', w: 215.9, h: 355.6 },
+}
+
+export const FONTS: Record<string, { label: string; css: string }> = {
+  serif: { label: 'Source Serif', css: "'Source Serif 4', Georgia, serif" },
+  sans: { label: 'Source Sans', css: "'Source Sans 3', Helvetica, sans-serif" },
+  courier: { label: 'Courier Prime', css: "'Courier Prime', Courier, monospace" },
+}
+
+export const DEFAULTS: Settings = {
+  paper: 'a4', customW: 210, customH: 297, marginX: 25, marginY: 25,
+  font: 'serif', size: 12, leading: 1.5, gap: 0.5, paragraphs: 'gap', indent: 1.5, justify: false, zoom: 'fit',
+}
+
+/** Everything the layout needs, in whole CSS pixels. */
+export interface Metrics {
+  pageW: number; pageH: number
+  mmW: number; mmH: number
+  marginX: number; marginY: number
+  contentW: number; contentH: number
+  font: string
+  fontSize: number
+  line: number
+  sep: number
+  /** First-line indent, 0 when paragraphs are separated by space. */
+  firstLine: number
+  justify: boolean
+  /** Width of the hanging area for block markers such as `##`. */
+  hang: number
+  listIndent: number
+  quoteIndent: number
+  heads: { size: number; line: number; padTop: number }[]
+  /** Vertical space between two sheets on screen. */
+  desk: number
+}
+
+const PX = 96 / 25.4
+const num = (v: unknown, lo: number, hi: number, fallback: number) => {
+  const n = Number(v)
+  return Number.isFinite(n) && v !== '' ? Math.min(hi, Math.max(lo, n)) : fallback
+}
+
+export function computeMetrics(s: Settings): Metrics {
+  const paper = PAPERS[s.paper] ?? {
+    w: num(s.customW, 70, 600, 210), h: num(s.customH, 70, 900, 297),
+  }
+  // Rounded down, so that a printed sheet never spills onto a second one.
+  const pageW = Math.floor(paper.w * PX), pageH = Math.floor(paper.h * PX)
+  const marginX = Math.min(Math.round(num(s.marginX, 0, 100, 25) * PX), Math.floor(pageW * 0.35))
+  const marginY = Math.min(Math.round(num(s.marginY, 0, 100, 25) * PX), Math.floor(pageH * 0.35))
+  const fontSize = (num(s.size, 6, 36, 12) * 96) / 72
+  const line = Math.round(fontSize * num(s.leading, 1, 3, 1.5))
+  const em = Math.round(fontSize)
+  return {
+    pageW, pageH, mmW: paper.w, mmH: paper.h, marginX, marginY,
+    contentW: pageW - 2 * marginX, contentH: pageH - 2 * marginY,
+    font: (FONTS[s.font] ?? FONTS.serif).css,
+    fontSize, line,
+    sep: Math.round(line * num(s.gap, 0, 2, 0.5)),
+    firstLine: s.paragraphs === 'indent' ? Math.round(fontSize * num(s.indent, 0, 10, 1.5)) : 0,
+    justify: !!s.justify,
+    hang: em * 5,
+    listIndent: Math.round(em * 1.7),
+    quoteIndent: Math.round(em * 1.4),
+    heads: [1.9, 1.45, 1.2, 1, 1, 1].map((k, i) => ({
+      size: fontSize * k,
+      line: Math.round(Math.max(fontSize * k * 1.22, i > 2 ? line : 0)),
+      padTop: Math.round(line * [0.5, 0.6, 0.4, 0.2, 0.2, 0.2][i]),
+    })),
+    desk: 28,
+  }
+}
+
+/** The stylesheet for typeset text. The editor, the measuring sheet and the
+ * printed pages all use it, which is what keeps their line breaks identical. */
+export function metricsCSS(m: Metrics): string {
+  return `
+.typo { font-family: ${m.font}; font-size: ${m.fontSize}px; line-height: ${m.line}px; width: ${m.contentW}px; }
+.typo .u { line-height: ${m.line}px; }
+.typo .u.u-sep { height: ${m.sep}px; line-height: ${m.sep}px; font-size: ${Math.min(m.fontSize, m.sep || 1)}px; }
+.typo .u.u-tail, .typo .u.u-close { height: 0; line-height: 0; }
+.typo .u.u-fence { line-height: ${Math.round(m.line / 2)}px; }
+${m.heads.map((h, i) => `.typo .u.u-h${i + 1} { font-size: ${h.size}px; line-height: ${h.line}px; padding-top: ${h.padTop}px; }`).join('\n')}
+.typo .u.u-top { padding-top: 0; }
+:root { --page-w: ${m.pageW}px; --page-h: ${m.pageH}px; --mx: ${m.marginX}px; --my: ${m.marginY}px; --content-w: ${m.contentW}px; --line: ${m.line}px; }
+@page { size: ${m.mmW}mm ${m.mmH}mm; margin: 0; }
+`
+}

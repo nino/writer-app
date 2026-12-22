@@ -1,0 +1,102 @@
+// Drives the built desktop app. Usage: npm run e2e:app  (on Linux without a display: xvfb-run -a npm run e2e:app)
+import { createRequire } from 'module'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+let pw
+try { pw = await import('playwright') } catch { pw = createRequire('/')('playwright') }
+const executablePath = createRequire(import.meta.url)('electron')
+const eq = (a, b, what = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what} got ${JSON.stringify(a)} want ${JSON.stringify(b)}`) }
+const until = async (f, what) => { for (let i = 0; i < 80; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 50)) } throw new Error('timed out: ' + what) }
+
+async function test(name, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foolscap-'))
+  const file = path.join(dir, 'note.md')
+  const apps = []
+  const launch = async (...args) => {
+    const app = await pw._electron.launch({ executablePath, args: ['.', '--no-sandbox', ...args], env: { ...process.env, FOOLSCAP_PROFILE: path.join(dir, 'profile') } })
+    apps.push(app)
+    const page = await app.firstWindow()
+    await page.waitForFunction(() => window.foolscap)
+    return { app, page, menu: label => app.evaluate(({ Menu, BrowserWindow }, l) => {
+      const find = items => { for (const i of items) { if (i.label === l) return i; const s = i.submenu && find(i.submenu.items); if (s) return s } }
+      find(Menu.getApplicationMenu().items).click(undefined, BrowserWindow.getAllWindows()[0])
+    }, label) }
+  }
+  try { await fn({ dir, file, launch }); console.log('ok   ' + name) }
+  catch (e) { process.exitCode = 1; console.log(`FAIL ${name}\n     ${e.message.slice(0, 800)}`) }
+  for (const a of apps) try { a.process().kill('SIGKILL') } catch { /* gone */ }
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+}
+const text = p => p.evaluate(() => foolscap.view.state.doc.toString())
+const toEnd = p => p.evaluate(() => { const v = foolscap.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }) })
+const answer = (app, method, value) => app.evaluate(({ dialog }, [m, v]) => { dialog[m] = async () => v }, [method, value])
+
+await Promise.all([
+  test('opens a file, autosaves, keeps Windows line endings, picks up outside edits', async ({ file, launch }) => {
+    fs.writeFileSync(file, '# Hi\r\n\r\ntext')
+    const { app, page } = await launch(file)
+    eq(await text(page), '# Hi\n\ntext')
+    eq(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getTitle()), 'note.md')
+    await toEnd(page); await page.keyboard.type(' more')
+    await until(() => fs.readFileSync(file, 'utf8') === '# Hi\r\n\r\ntext more', 'autosave')
+    await until(async () => await page.locator('#saved').innerText() === 'Saved', 'saved label')
+    fs.writeFileSync(file, 'from elsewhere')
+    await page.evaluate(() => dispatchEvent(new Event('focus')))
+    await until(async () => await text(page) === 'from elsewhere', 'reload')
+    // Changed on both sides: ask, and overwrite nothing.
+    await toEnd(page); await page.keyboard.type('!')
+    fs.writeFileSync(file, 'other')
+    await page.locator('#notice button').first().waitFor()
+    eq(fs.readFileSync(file, 'utf8'), 'other')
+    await page.getByText('Keep this version').click()
+    await until(() => fs.readFileSync(file, 'utf8') === 'from elsewhere!', 'keep mine')
+  }),
+  test('closing right after typing still saves', async ({ file, launch }) => {
+    fs.writeFileSync(file, 'a')
+    const { app, page } = await launch(file)
+    await toEnd(page); await page.keyboard.type('bc')
+    const gone = app.waitForEvent('close')
+    await app.evaluate(({ app }) => app.quit()).catch(() => {})
+    await gone
+    eq(fs.readFileSync(file, 'utf8'), 'abc')
+  }),
+  test('an untitled text asks before closing, and can be saved', async ({ file, launch }) => {
+    const { app, page } = await launch()
+    await toEnd(page); await page.keyboard.type(' xyz')
+    await answer(app, 'showMessageBox', { response: 1 })
+    await app.evaluate(({ app }) => app.quit())
+    await new Promise(r => setTimeout(r, 400))
+    eq(app.windows().length, 1, 'cancel keeps the window')
+    await answer(app, 'showMessageBox', { response: 0 })
+    await answer(app, 'showSaveDialog', { canceled: false, filePath: file })
+    const gone = app.waitForEvent('close')
+    await app.evaluate(({ app }) => app.quit()).catch(() => {})
+    await gone
+    eq(fs.readFileSync(file, 'utf8').endsWith(' xyz\n') || fs.readFileSync(file, 'utf8').endsWith(' xyz'), true)
+  }),
+  test('a killed app gets its draft back', async ({ launch }) => {
+    const one = await launch()
+    await toEnd(one.page); await one.page.keyboard.type(' unsaved words')
+    await new Promise(r => setTimeout(r, 6500)) // Chromium writes local storage to disk every few seconds
+    const gone = one.app.waitForEvent('close')
+    one.app.process().kill('SIGKILL')
+    await gone
+    const two = await launch()
+    eq((await text(two.page)).includes(' unsaved words'), true)
+  }),
+  test('exports a PDF, resolves relative images, refuses other files', async ({ dir, file, launch }) => {
+    fs.writeFileSync(path.join(dir, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40"/></svg>')
+    fs.writeFileSync(file, 'one\n\n![alt](pic.svg)\n\n\\newpage\n\ntwo')
+    const { app, page, menu } = await launch(file)
+    await page.locator('.box img').waitFor()
+    eq(await page.locator('.box img').evaluate(i => [i.naturalWidth, i.getBoundingClientRect().height]), [80, 40])
+    const pdf = path.join(dir, 'out.pdf')
+    await answer(app, 'showSaveDialog', { canceled: false, filePath: pdf })
+    await menu('Export as PDF…')
+    await until(() => fs.existsSync(pdf) && fs.statSync(pdf).size > 1000, 'pdf')
+    const s = fs.readFileSync(pdf, 'latin1')
+    eq((s.match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length, 2, 'pages')
+    eq(await page.evaluate(() => desktop.read('/etc/hostname').then(() => 'read', () => 'refused')), 'refused')
+  }),
+])

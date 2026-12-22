@@ -1,0 +1,181 @@
+/** The floating editor for the source of an HTML block, table or image.
+ *
+ * It sits on top of the page. The rendered object keeps its place and height
+ * underneath, so nothing below it moves until the box closes. */
+import { Annotation, EditorSelection, EditorState, Prec } from '@codemirror/state'
+import { EditorView, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view'
+import { defaultKeymap, undo, redo } from '@codemirror/commands'
+import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, getMetrics } from './layout'
+import { pointerIsDown } from './reveal'
+
+const synced = Annotation.define<boolean>()
+
+export const sourceBox = ViewPlugin.fromClass(class {
+  inner: EditorView | null = null
+  dom: HTMLElement | null = null
+  constructor(readonly view: EditorView) {}
+
+  update(u: ViewUpdate) {
+    const box = u.state.field(openBox)
+    if (this.inner && !box) this.tearDown()
+    else if (this.inner && box && u.docChanged && !u.transactions.some(t => t.annotation(synced))) queueMicrotask(() => this.pull())
+    if (this.inner && u.geometryChanged) this.place()
+    if (!box && (u.selectionSet || u.docChanged || u.focusChanged || u.transactions.length)) queueMicrotask(() => this.maybeOpen())
+  }
+
+  maybeOpen() {
+    const { view } = this
+    if (this.inner || !view.hasFocus || pointerIsDown(view) || view.state.field(openBox)) return
+    const { from, to, head } = view.state.selection.main
+    const unit = unitAt(view.state, head)
+    if (!unit?.box || from < unit.from || to > unit.to) return
+    view.dispatch({ effects: setOpenBox.of({ from: unit.from, to: unit.to, h: unit.h, box: unit.box, breakAfter: unit.breakAfter }) })
+    this.open()
+  }
+
+  open() {
+    const { view } = this
+    const box = view.state.field(openBox)!
+    const { anchor, head } = view.state.selection.main
+    const dom = this.dom = document.createElement('div')
+    dom.className = 'source-box'
+    const m = getMetrics()
+    dom.style.cssText = `min-width:${m.contentW + 24}px;max-width:${Math.max(m.pageW, m.contentW + 24)}px`
+    // A picture stays visible below its one line of source; anything else is covered completely.
+    if (box.box.type !== 'image') dom.style.minHeight = `${box.h + 16}px`
+    dom.innerHTML = `<div class="source-label">${box.box.type === 'html' ? 'HTML' : box.box.type}</div>`
+    view.scrollDOM.append(dom)
+
+    const leave = (dir: -1 | 1) => { this.close(dir); return true }
+    const atEdge = (dir: -1 | 1, vertical: boolean) => (inner: EditorView) => {
+      const { main } = inner.state.selection
+      if (!main.empty) return false
+      if (vertical) {
+        // Source lines wrap, so compare heights rather than line numbers.
+        const here = inner.coordsAtPos(main.head, main.assoc || 1), edge = inner.coordsAtPos(dir < 0 ? 0 : inner.state.doc.length)
+        if (here && edge && Math.abs(here.top - edge.top) > 5) return false
+      } else if (main.head !== (dir < 0 ? 0 : inner.state.doc.length)) return false
+      return leave(dir)
+    }
+    const inner = this.inner = new EditorView({
+      parent: dom,
+      state: EditorState.create({
+        doc: view.state.sliceDoc(box.from, box.to),
+        selection: { anchor: anchor - box.from, head: head - box.from },
+        extensions: [
+          Prec.highest(keymap.of([
+            { key: 'ArrowUp', run: atEdge(-1, true) }, { key: 'ArrowDown', run: atEdge(1, true) },
+            { key: 'ArrowLeft', run: atEdge(-1, false) }, { key: 'ArrowRight', run: atEdge(1, false) },
+            { key: 'Escape', run: () => leave(1) }, { key: 'Mod-Enter', run: () => leave(1) },
+            { key: 'Mod-z', run: () => undo(view), preventDefault: true },
+            { key: 'Mod-y', mac: 'Mod-Shift-z', run: () => redo(view), preventDefault: true },
+            { key: 'Mod-Shift-z', run: () => redo(view), preventDefault: true },
+          ])),
+          keymap.of(defaultKeymap),
+          EditorView.lineWrapping,
+          EditorView.contentAttributes.of({ 'aria-label': `Source of ${box.box.type}`, spellcheck: 'false' }),
+          EditorView.updateListener.of(u => {
+            if ((!u.docChanged && !u.selectionSet) || u.transactions.some(t => t.annotation(synced))) return
+            const at = view.state.field(openBox)
+            if (!at) return
+            const changes: { from: number; to: number; insert: string }[] = []
+            u.changes.iterChanges((a, b, _c, _d, text) => changes.push({ from: at.from + a, to: at.from + b, insert: text.toString() }))
+            const { anchor, head } = u.state.selection.main
+            view.dispatch({
+              changes, selection: EditorSelection.single(at.from + anchor, at.from + head),
+              annotations: synced.of(true),
+              userEvent: u.transactions.map(t => t.isUserEvent('delete') ? 'delete' : 'input.type')[0] ?? 'select',
+            })
+          }),
+          EditorView.domEventHandlers({
+            // Switching to another window also blurs the box, and should not close it.
+            blur: () => { setTimeout(() => { if (this.inner === inner && document.hasFocus() && !inner.hasFocus) this.close(0) }) },
+          }),
+        ],
+      }),
+    })
+    this.place()
+    inner.focus()
+    inner.dispatch({ effects: EditorView.scrollIntoView(inner.state.selection.main.head) })
+  }
+
+  /** Copies the document's text back into the box, after an undo for example. */
+  pull() {
+    const { view, inner } = this
+    const box = view.state.field(openBox)
+    if (!inner || !box) return
+    const text = view.state.sliceDoc(box.from, box.to)
+    const old = inner.state.doc.toString()
+    if (text === old) return
+    let a = 0
+    while (a < text.length && a < old.length && text[a] === old[a]) a++
+    let b = 0
+    while (b < text.length - a && b < old.length - a && text[text.length - 1 - b] === old[old.length - 1 - b]) b++
+    const { anchor, head } = view.state.selection.main
+    const clamp = (p: number) => Math.min(Math.max(p - box.from, 0), text.length)
+    inner.dispatch({
+      changes: { from: a, to: old.length - b, insert: text.slice(a, text.length - b) },
+      selection: EditorSelection.single(clamp(anchor), clamp(head)),
+      annotations: synced.of(true),
+    })
+  }
+
+  /** Closes the box, moving the cursor before (-1) or after (1) it, or leaving focus alone (0). */
+  close(dir: -1 | 0 | 1) {
+    const { view } = this
+    const box = view.state.field(openBox)
+    if (!box) return
+    this.tearDown()
+    view.dispatch({ effects: setOpenBox.of(null) })
+    const { units } = view.state.field(layoutField)
+    const { main } = view.state.selection
+    const inside = main.head >= box.from && main.head <= box.to
+    if (!dir && !inside) return
+    // The source may have turned into several units, so search from its edges.
+    let target = -1
+    if (dir < 0) {
+      for (let i = unitIndexAt(units, box.from) - 1; i >= 0 && target < 0; i--) {
+        if (units[i].kind !== 'sep' && units[i].kind !== 'tail') target = units[i].to
+      }
+    } else {
+      for (let i = unitIndexAt(units, box.to) + 1; i < units.length && target < 0; i++) {
+        if (units[i].kind !== 'sep' && units[i].kind !== 'tail') target = units[i].from
+      }
+    }
+    if (target >= 0) view.dispatch({ selection: { anchor: target }, scrollIntoView: dir !== 0 })
+    else if (dir < 0) view.dispatch({ changes: { from: 0, insert: '\n\n' }, selection: { anchor: 0 }, scrollIntoView: true, userEvent: 'input' })
+    else if (dir > 0) {
+      const at = box.to
+      view.dispatch({ changes: { from: at, insert: '\n\n' }, selection: { anchor: at + 2 }, scrollIntoView: true, userEvent: 'input' })
+    }
+    if (dir) view.focus()
+  }
+
+  place() {
+    this.view.requestMeasure({
+      key: this,
+      read: view => {
+        const box = view.state.field(openBox)
+        if (!box) return null
+        // The gap before a page break belongs to the same block, so measure from the bottom of the slot.
+        const block = view.lineBlockAt(box.from)
+        const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
+        return {
+          top: (view.documentTop - scroll.top) / view.scaleY + block.bottom - box.h + view.scrollDOM.scrollTop,
+          left: (base.left - scroll.left) / view.scaleX + getMetrics().marginX + view.scrollDOM.scrollLeft,
+        }
+      },
+      write: at => {
+        if (at && this.dom) { this.dom.style.top = `${at.top - 9}px`; this.dom.style.left = `${at.left - 13}px` }
+      },
+    })
+  }
+
+  tearDown() {
+    const { inner, dom } = this
+    this.inner = this.dom = null
+    inner?.destroy()
+    dom?.remove()
+  }
+  destroy() { this.tearDown() }
+})
