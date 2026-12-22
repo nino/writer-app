@@ -10,6 +10,9 @@
   --blue: light-dark(#2447a8, #9db4f5);
   --mark: light-dark(#f8e58c, #6a5a14);
   --edge: light-dark(#0002, #0008);
+  --bar: light-dark(#dcdeda, #333735);
+  /* Offset of a sheet's shadow on the screen, whatever the zoom. */
+  --shadow: 3px;
   --ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 :root[data-theme=light] { color-scheme: light }
@@ -20,15 +23,14 @@ body { background: var(--desk); color: var(--ink); font: 14px/1.4 var(--ui); ove
 [hidden] { display: none !important }
 
 /* ---- controls */
-#app { position: fixed; inset: 0 }
-#desk { position: absolute; inset: 0; overflow: hidden }
+#app { position: fixed; inset: 0; display: flex; flex-direction: column }
+#desk { position: relative; flex: 1; min-height: 0; overflow: hidden }
 #scaler { transform-origin: 0 0 }
 #bar {
-  position: absolute; inset: 0 14px auto 0; z-index: 5; padding: 8px 6px 8px 16px;
+  position: relative; z-index: 5; padding: 6px 6px 6px 16px;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px;
-  background: color-mix(in srgb, var(--desk) 92%, transparent); transition: opacity .3s;
+  background: var(--bar); border-bottom: 1px solid light-dark(#8b8e89, #000);
 }
-.typing #bar:not(:focus-within) { opacity: .25 }
 .doc { display: flex; align-items: center; gap: 10px; min-width: 0 }
 /* The desktop app has a title bar and menus for these. */
 .desktop :is(#name, #new, #open, #save, #print) { display: none }
@@ -48,7 +50,7 @@ button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--
 #panel .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
 #panel :is(input, select) { font: 15px var(--ui); color: var(--ink); background: var(--tint); border: 1px solid var(--line-c); border-radius: 5px; padding: 7px 8px; width: 100%; height: 36px }
 #panel input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--blue) }
-#notice { position: absolute; z-index: 7; top: 60px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 14px; background: var(--ink); color: var(--paper); border-radius: 8px }
+#notice { position: absolute; z-index: 7; top: 58px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 14px; background: var(--ink); color: var(--paper); border-radius: 8px }
 #notice button { color: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 4px 6px; margin-left: 8px }
 #count { position: absolute; z-index: 4; right: 26px; bottom: 14px; padding: 7px 13px; border-radius: 99px; background: var(--paper); color: var(--soft); box-shadow: 0 0 0 1px var(--line-c); font-variant-numeric: tabular-nums; pointer-events: none }
 #count b { color: var(--ink); font-size: 16px }
@@ -59,15 +61,16 @@ button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--
 #scaler .cm-editor { height: 100%; outline: none }
 #scaler .cm-scroller { font: inherit; line-height: inherit; overflow: auto; position: relative }
 #scaler .cm-content.typo {
-  flex: none; box-sizing: content-box; margin: 64px auto 72px; padding: var(--my) var(--mx);
-  background: var(--paper); caret-color: var(--blue); min-height: 0; box-shadow: 0 1px 6px var(--edge);
+  flex: none; box-sizing: content-box; margin: 24px auto 72px; padding: var(--my) var(--mx);
+  background: var(--paper); caret-color: var(--blue); min-height: 0; --s: calc(var(--shadow) / var(--z, 1)); box-shadow: var(--s) var(--s) 0 #000;
 }
 .gap, .filler { display: block; position: relative; user-select: none; cursor: text; text-align: left }
 .gap { text-indent: 0; z-index: 1; width: var(--page-w) }
 .gap-desk { position: absolute; bottom: var(--my); height: 28px; left: -12px; right: -12px; background: var(--desk) }
-.gap-desk::before, .gap-desk::after { content: ''; position: absolute; left: 12px; right: 12px; height: 5px }
-.gap-desk::before { top: 0; background: linear-gradient(var(--edge), transparent) }
-.gap-desk::after { bottom: 0; background: linear-gradient(transparent, var(--edge)); opacity: .5 }
+/* The shadow below a sheet, and the corner where the next one's has not started yet. */
+.gap-desk::before, .gap-desk::after { content: ''; position: absolute; height: var(--s) }
+.gap-desk::before { top: 0; left: calc(12px + var(--s)); right: calc(12px - var(--s)); background: #000 }
+.gap-desk::after { top: 100%; right: calc(12px - var(--s)); width: var(--s); background: var(--desk) }
 .gap-foot, .sheet-foot { position: absolute; font: 400 12px/16px var(--ui); color: var(--faint); text-align: center; left: 0; right: 0 }
 .gap-foot { bottom: calc(var(--my) + 28px + var(--my) / 2 - 8px) }
 .filler .gap-foot { bottom: calc(var(--my) / -2 - 8px) }
@@ -150,7 +153,7 @@ button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--
 .source-box .cm-line { padding: 0 }
 
 .cm-panels { font: 14px var(--ui) }
-#scaler .cm-panels.cm-panels-top { position: absolute; z-index: 5; top: 56px; left: 50%; right: auto; translate: -50%; width: min(560px, 94%); background: var(--paper); color: var(--ink); border: 0; border-radius: 8px; box-shadow: 0 8px 30px var(--edge), 0 0 0 1px var(--line-c) }
+#scaler .cm-panels.cm-panels-top { position: absolute; z-index: 5; top: 12px; left: 50%; right: auto; translate: -50%; width: min(560px, 94%); background: var(--paper); color: var(--ink); border: 0; border-radius: 8px; box-shadow: 0 8px 30px var(--edge), 0 0 0 1px var(--line-c) }
 #scaler .cm-panel.cm-search { padding: 10px 30px 10px 12px }
 #scaler .cm-searchMatch { background: var(--mark) }
 

@@ -8,7 +8,7 @@
 import { StateEffect, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { layoutField, unitIndexAt, getMetrics, unitAt, place } from './layout'
-import { lineBreaks, typesetLines, measureLines, measureBreaks } from './measure'
+import { isStretched, lineBreaks, typesetLines, measureLines, measureBreaks } from './measure'
 
 class Break extends WidgetType {
   eq() { return true }
@@ -86,7 +86,7 @@ function buildFor(state: EditorState, ranges: readonly { from: number; to: numbe
       end = h.to
       out.push((touches(from + h.near, from + h.far) ? control : conceal).range(from + h.from, from + h.to))
     }
-    const stretched = u.justify && u.info!.n > 1
+    const stretched = isStretched(u)
     if (stretched) {
       for (const l of typesetLines(u)) {
         if (l.spacing && l.from < l.to) out.push(Decoration.mark({ attributes: { style: `word-spacing:${l.spacing}px` } }).range(from + l.from, from + l.to))

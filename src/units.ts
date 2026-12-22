@@ -15,7 +15,7 @@ export interface Info {
   inline: Inline
   /** Offsets at which typeset lines 2, 3, … start. Measured on demand. */
   breaks?: number[]
-  /** Extra word spacing for each typeset line of justified text, in pixels. */
+  /** Extra word spacing for each typeset line of justified text, in pixels. Negative where spaces are narrower than usual. */
   spacing?: number[]
 }
 

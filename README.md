@@ -27,7 +27,7 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Return** inserts a blank line and so starts a new paragraph. Shift-Return makes a line break (`\` at the end of the line).
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
-- **Page setup** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified and indented by default. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
+- **Page setup** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified and indented by default. Justified paragraphs are broken into lines as a whole (Knuth–Plass), so that word spaces are as even as possible; an edit can therefore move earlier line breaks of the same paragraph. There is no hyphenation. Text in scripts such as Arabic, Thai or Chinese is left to the browser’s line breaking. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
 - Files are saved about a second after you stop typing. If another program changed the file in the meantime, the app asks instead of overwriting it.
 
 ## How it works
@@ -39,6 +39,8 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/markdown.ts` | Parses the text into lines, boxes and inline marks |
 | `src/units.ts` | Combines those with cached measurements into units, one per line or box |
 | `src/measure.ts` | Typesets each line without control characters on a hidden sheet, and reads its line breaks |
+| `src/linebreak.ts` | Knuth–Plass line breaking. No DOM |
+| `src/justify.ts` | Finds the widths and possible breaks of a justified paragraph for it |
 | `src/paginate.ts` | Page breaking: widows, orphans, headings, forced breaks. No DOM |
 | `src/layout.ts` | Updates the above after each change and draws the gaps between sheets |
 | `src/settle.ts` | Measures the parts far from the screen in the background |

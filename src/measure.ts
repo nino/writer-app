@@ -2,10 +2,11 @@
  * with the same styles as the page but without any control characters. */
 import type { Unit } from './units'
 import { getMetrics } from './layout'
+import { justify, setFontSheet } from './justify'
 import { renderLine, unitStyle, visibleRuns } from './render'
 
 let sheet: HTMLElement
-export const setSheet = (el: HTMLElement) => { sheet = el }
+export const setSheet = (el: HTMLElement) => { sheet = el; setFontSheet(el) }
 
 /** Puts units on the hidden sheet. */
 function typeset(units: readonly Unit[], from?: number, to?: number): HTMLElement[] {
@@ -22,12 +23,23 @@ function fits(u: Unit): boolean {
   return (u.text.length - u.prefix.length) * size * 1.2 < contentW - u.indent - u.first - 24 && NARROW.test(u.text)
 }
 
+/** Justified paragraphs are broken here rather than by the browser. Returns whether that worked. */
+function measureJustified(u: Unit): boolean {
+  const lines = u.justify && justify(u)
+  if (!lines) return false
+  Object.assign(u.info!, lines, { n: lines.breaks.length + 1 })
+  return true
+}
+
+/** Whether a unit has to be drawn line by line, with the word spacing of each. */
+export const isStretched = (u: Unit) => u.justify && (u.info!.n > 1 || !!u.info!.spacing?.[0])
+
 /** Finds out how many lines each unit takes, in one browser layout. */
 export function measureLines(units: readonly Unit[]) {
   const todo: Unit[] = []
   for (const u of units) if (u.info && !u.info.n) {
     if (fits(u)) u.info.n = 1
-    else todo.push(u)
+    else if (!measureJustified(u)) todo.push(u)
   }
   if (!todo.length) return
   const els = typeset(todo)
@@ -52,6 +64,7 @@ const LONG = 1500
  * around the edit are typeset, up to where a line starts at the same word as it used to. */
 export function measureEdited(u: Unit, old: Unit) {
   const { info } = u, was = old.info
+  if (info && !info.n && u.text.length >= LONG && measureJustified(u)) return
   if (!info || info.n || !was?.breaks || u.text.length < LONG) return
   if (old.cls !== u.cls || old.first !== u.first || old.indent !== u.indent || old.justify !== u.justify || old.prefix.length !== u.prefix.length) return
   const a = old.text, b = u.text
@@ -180,7 +193,7 @@ function readBreaks(u: Unit, el: HTMLElement, from: number, to: number): { break
   return { breaks, spacing }
 }
 
-/** The typeset lines of a unit: source offsets and extra word spacing. The last line is never stretched. */
+/** The typeset lines of a unit: source offsets and extra word spacing. The last line is never stretched, but can be shrunk. */
 export function typesetLines(u: Unit): { from: number; to: number; spacing: number }[] {
   const at = [u.prefix.length, ...lineBreaks(u), u.text.length]
   return at.slice(0, -1).map((from, i) => ({ from, to: at[i + 1], spacing: (u.justify && u.info?.spacing?.[i]) || 0 }))

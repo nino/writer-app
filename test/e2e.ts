@@ -179,6 +179,36 @@ test('revealing control characters moves no other line', LONG, async h => {
   }
 })
 
+test('justified text is broken into lines as a whole', S.repeat(8), async h => {
+  await setUp(h, { justify: true })
+  await h.put(1)
+  const info = () => h.page.evaluate(() => { const { n, breaks, spacing } = foolscap.view.state.field(foolscap.layoutField).units[0].info!; return { n, breaks, spacing } })
+  const a = await info()
+  eq([a.breaks!.length, a.spacing!.length], [a.n - 1, a.n])
+  ok(a.spacing!.some(s => s < 0), 'some line is shrunk')
+  ok(Math.max(...a.spacing!) < 3, 'no line is very loose')
+  // Every line ends at the margin, with styled words and shrunk lines among them.
+  const off = await h.page.evaluate(() => {
+    const el = document.querySelector('.cm-line.u-p')!, right = el.getBoundingClientRect().right
+    const rows = new Map<number, number>(), r = document.createRange(), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    while (w.nextNode()) { const n = w.currentNode as Text
+      for (let i = 0; i < n.length; i++) { if (/\s/.test(n.data[i])) continue
+        r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(), y = Math.floor((b.top + b.height / 2 - el.getBoundingClientRect().top) / 24); rows.set(y, Math.max(rows.get(y) ?? 0, b.right)) } }
+    return [...rows].sort((a, b) => a[0] - b[0]).map(x => x[1] - right).slice(0, -1)
+  })
+  eq(off.length, a.n - 1, 'lines')
+  ok(off.every(x => Math.abs(x) < 0.5), 'ragged: ' + off)
+})
+
+test('the page’s shadow is sharp, and the toolbar covers what is behind it', LONG, async h => {
+  const s = await h.page.evaluate(() => {
+    const css = getComputedStyle(foolscap.view.contentDOM), bar = document.getElementById('bar')!
+    return { shadow: css.boxShadow, bar: getComputedStyle(bar).backgroundColor, below: bar.getBoundingClientRect().bottom === document.getElementById('desk')!.getBoundingClientRect().top }
+  })
+  ok(/^rgb\(0, 0, 0\) 3px 3px 0px/.test(s.shadow), s.shadow)
+  ok(!/rgba|\//.test(s.bar) && s.below, JSON.stringify(s))
+})
+
 test('a revealed line may pass the margin, and wraps again after', S.repeat(4), async h => {
   const width = () => h.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.cm-line')!); return r.getBoundingClientRect().right - document.querySelector('.cm-line')!.getBoundingClientRect().right })
   await h.put(1); ok(await width() < 1, 'text fits while nothing is revealed')
@@ -283,17 +313,20 @@ test('an HTML block opens in a box without moving the page', HTML, async h => {
 
 for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['narrow', { width: 700, height: 600 }]] as const) {
   test(`clicking a box does not scroll it away (${size})`, null, async h => {
-    const state = () => h.page.evaluate(() => { const b = document.querySelector('.source-box')?.getBoundingClientRect(); return { y: foolscap.view.scrollDOM.scrollTop, top: b?.top ?? NaN, bottom: b?.bottom ?? NaN, h: innerHeight } })
+    const state = () => h.page.evaluate(() => { const b = document.querySelector('.source-box')?.getBoundingClientRect(); return { y: foolscap.view.scrollDOM.scrollTop, z: foolscap.view.scaleY, top: b?.top ?? NaN, bottom: b?.bottom ?? NaN, h: innerHeight } })
     for (const [sel, spot] of [['A note in HTML', 'center'], ['A note in HTML', 'low'], ['Common use', 'center']] as const) {
       await h.page.evaluate(([s, low]) => { const v = foolscap.view, a = v.state.doc.toString().indexOf(s); v.dispatch({ effects: (v.constructor as typeof import('@codemirror/view').EditorView).scrollIntoView(a, low ? { y: 'end', yMargin: 90 } : { y: 'center' }) }) }, [sel, spot === 'low'] as const)
       await h.page.waitForTimeout(100)
-      const before = await state()
+      // The editor only estimates the height of text it has not drawn, so centre the box itself.
+      if (spot === 'center') { await h.page.locator('.box', { hasText: sel }).evaluate(b => b.scrollIntoView({ block: 'center' })); await h.page.waitForTimeout(100) }
+      const before = await state(), slot = await h.page.locator('.box', { hasText: sel }).evaluate(b => b.getBoundingClientRect().top)
       await h.page.locator('.box', { hasText: sel }).click(); await h.page.waitForTimeout(150)
       const after = await state()
       ok(after.top >= 0 && after.bottom <= after.h, `${sel} ${spot}: box out of view ${JSON.stringify({ before, after })}`)
       const [l, r] = await h.page.evaluate(() => { const b = document.querySelector('.source-box')!.getBoundingClientRect(), p = foolscap.view.contentDOM.getBoundingClientRect(), z = p.width / foolscap.view.contentDOM.offsetWidth; return [(b.left - p.left) / z, (p.right - b.right) / z].map(Math.round) })
       const edge = sel === 'Common use' ? 94 - 13 : 16 // the table's source fits the text column
       eq([l, r], [edge, edge], 'distance from the sheet’s edges')
+      ok(Math.abs(after.top + after.y * after.z - slot - before.y * after.z + 9 * after.z) < 2, `${sel} ${spot}: source is not on the object ${JSON.stringify({ slot, before, after })}`)
       if (spot === 'center') eq(after.y, before.y, `${sel}: page scrolled`)
       await h.page.keyboard.press('Escape'); await h.tick()
     }

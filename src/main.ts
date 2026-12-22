@@ -77,7 +77,7 @@ const makeState = (text: string) => {
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ class: 'typo', spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', 'aria-label': 'Document' }),
-      EditorView.scrollMargins.of(() => ({ top: 72, bottom: 72 })),
+      EditorView.scrollMargins.of(() => ({ top: 32, bottom: 72 })),
       EditorView.updateListener.of(u => {
         if (u.docChanged && !loading) changed()
         if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
@@ -113,7 +113,6 @@ function keepDraft() {
 
 function changed() {
   dirty = true
-  document.body.classList.add('typing')
   clearTimeout(draftTimer)
   // Storing a long text takes a moment, so wait for a longer pause.
   draftTimer = window.setTimeout(keepDraft, 400 + view.state.doc.length / 1500)
@@ -408,7 +407,6 @@ function setUpControls() {
     if (e.key === 's') { e.preventDefault(); saveCommand() }
     if (e.key === 'o') { e.preventDefault(); $('open').click() }
   })
-  addEventListener('pointermove', () => document.body.classList.remove('typing'))
   addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }, true)
   // Links in rendered HTML must not navigate the app away; ⌘ or Ctrl opens them.
   addEventListener('click', e => {

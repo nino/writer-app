@@ -197,10 +197,11 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const box = view.state.field(openBox)
     if (!box) return null
     // The gap before a page break belongs to the same block, so measure from the bottom of the slot.
+    // The editor gives positions of blocks in pixels of the screen, not of the page.
     const block = view.lineBlockAt(box.from)
     const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
     return {
-      top: (view.documentTop - scroll.top) / view.scaleY + block.bottom - box.h + view.scrollDOM.scrollTop,
+      top: (view.documentTop + block.bottom - scroll.top) / view.scaleY - box.h + view.scrollDOM.scrollTop,
       left: (base.left - scroll.left) / view.scaleX + (this.wide ? inset() : getMetrics().marginX - EDGE) + view.scrollDOM.scrollLeft,
     }
   }
