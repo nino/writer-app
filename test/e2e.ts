@@ -54,7 +54,7 @@ function tools(page: Page) {
 }
 
 /** Most tests use left-aligned, spaced paragraphs, which are simpler to check. Those on defaults say so. */
-const PLAIN: Partial<Settings> = { paragraphs: 'gap', justify: false }
+const PLAIN: Partial<Settings> = { font: 'serif', paragraphs: 'gap', justify: false }
 
 async function runTest(name: string, text: string | null, fn: Test, opts: BrowserContextOptions = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, ...opts })
@@ -77,7 +77,7 @@ function ok(v: unknown, what: string): asserts v { if (!v) throw new Error(what)
 const S = 'The quick *brown fox jumps over* the lazy dog, and **then it stops** to `look around`; a [link](https://example.com/a/rather/long/address) follows, naturally. '
 const LONG = Array.from({ length: 60 }, (_, i) => (i % 9 === 0 ? `## Heading ${i}\n\n` : '') + `P${i} ` + S.repeat(1 + (i * 7) % 5).trim()).join('\n\n')
 
-for (const font of ['serif', 'sans', 'courier']) {
+for (const font of ['times', 'serif', 'sans', 'courier']) {
   test(`sheets are exactly one page apart (${font})`, LONG, async h => {
     await h.page.evaluate(f => { const e = document.getElementById('font') as HTMLSelectElement; e.value = f; e.dispatchEvent(new Event('input', { bubbles: true })) }, font)
     await h.page.waitForTimeout(150)
@@ -200,12 +200,31 @@ test('justified text is broken into lines as a whole', S.repeat(8), async h => {
   ok(off.every(x => Math.abs(x) < 0.5), 'ragged: ' + off)
 })
 
-test('the page’s shadow is sharp, and the toolbar covers what is behind it', LONG, async h => {
+for (const pages of ['short', 'long']) test(`zooming keeps the text in the middle in place (${pages})`, pages === 'short' ? LONG : documents.novel(), async h => {
+  await h.page.evaluate(() => { const s = foolscap.view.scrollDOM; s.scrollTop = s.scrollHeight / 2; foolscap.settle() }); await h.page.waitForTimeout(200)
+  const mid = () => h.page.evaluate(() => { const v = foolscap.view, r = v.scrollDOM.getBoundingClientRect(), c = v.contentDOM.getBoundingClientRect(); return v.posAtCoords({ x: c.left + c.width / 2, y: r.top + r.height / 2 }, false) })
+  const y = (pos: number) => h.page.evaluate(p => foolscap.view.coordsAtPos(p)?.top ?? NaN, pos)
+  const pos = await mid(), at = await y(pos), { breakPos } = await h.layout()
+  const slide = async (v: number) => { await h.page.evaluate(v => { const e = document.getElementById('zoom') as HTMLInputElement; e.value = String(v); e.dispatchEvent(new Event('input')) }, v); await h.tick(); await h.page.waitForTimeout(150) }
+  for (const v of [0.3, 0.6, 1, 0.2, -0.5, -1, 0.04]) {
+    await slide(v)
+    const now = await y(pos)
+    ok(Math.abs(now - at) < 3, `at ${v}: moved from ${at} to ${now}`)
+  }
+  eq(await h.page.locator('#percent').innerText(), '100%', 'snaps to 100%')
+  await h.page.locator('#zoom-in').click(); eq(await h.page.locator('#percent').innerText(), '110%')
+  await h.page.locator('#fit').click(); eq(await h.page.locator('#percent').innerText(), '100%')
+  eq((await h.layout()).breakPos, breakPos, 'page breaks')
+  const s = await h.page.evaluate(() => [document.getElementById('desk')!.getBoundingClientRect().bottom, document.getElementById('status')!.getBoundingClientRect().top, document.getElementById('status')!.getBoundingClientRect().bottom - innerHeight])
+  eq([s[0] - s[1], s[2]], [0, 0], 'the bar is below the desk')
+})
+
+test('pages have an outline and a sharp shadow, and the toolbar covers what is behind it', LONG, async h => {
   const s = await h.page.evaluate(() => {
     const css = getComputedStyle(foolscap.view.contentDOM), bar = document.getElementById('bar')!
     return { shadow: css.boxShadow, bar: getComputedStyle(bar).backgroundColor, below: bar.getBoundingClientRect().bottom === document.getElementById('desk')!.getBoundingClientRect().top }
   })
-  ok(/^rgb\(0, 0, 0\) 3px 3px 0px/.test(s.shadow), s.shadow)
+  eq(s.shadow, 'rgb(0, 0, 0) 0px 0px 0px 1px, rgb(0, 0, 0) 3px 3px 0px 1px')
   ok(!/rgba|\//.test(s.bar) && s.below, JSON.stringify(s))
 })
 
@@ -214,6 +233,56 @@ test('a revealed line may pass the margin, and wraps again after', S.repeat(4), 
   await h.put(1); ok(await width() < 1, 'text fits while nothing is revealed')
   await h.put(await h.at('link](') + 1); ok(await width() > 20, 'link line should be overfull')
   await h.put(1); ok(await width() < 1, 'back to normal')
+})
+
+test('style buttons: every combination ends in valid markdown', 'x', async h => {
+  // [ and ] show the selection; one | is a cursor.
+  const cases: [string, string, string][] = [
+    ['a [b c] d', 'bold', 'a **[b c]** d'],
+    ['a **[b c]** d', 'bold', 'a [b c] d'],
+    ['a **[b c]** d', 'italic', 'a ***[b c]*** d'],
+    ['a ***[b c]*** d', 'italic', 'a **[b c]** d'],
+    ['a ***[b c]*** d', 'bold', 'a *[b c]* d'],
+    ['a [b c ]d', 'strike', 'a ~~[b c~~ ]d'],
+    ['**one [two] three**', 'bold', '**one** [two] **three**'],
+    ['**[one] two**', 'bold', '[one] **two**'],
+    ['a [b **c] d**', 'bold', 'a **[b c] d**'],
+    ['[a **b** c]', 'bold', '**[a b c]**'],
+    ['[a *b] c*', 'bold', '**[a** ***b]** c*'],
+    ['see [a [link](http://x.y)] now', 'strike', 'see ~~[a [link](http://x.y)]~~ now'],
+    ['see [`code`] now', 'bold', 'see **[`code`]** now'],
+    ['a wo|rd b', 'italic', 'a *wo|rd* b'],
+    ['a *wo|rd* b', 'italic', 'a wo|rd b'],
+    ['a **word|** b', 'bold', 'a **word**| b'],
+    ['one [two\n\n- three\n- four] five', 'bold', 'one **[two**\n\n- **three**\n- **four]** five'],
+    ['one **[two**\n\n- **three**\n- **four]** five', 'bold', 'one [two\n\n- three\n- four] five'],
+    ['# [Title]', 'italic', '# *[Title]*'],
+  ]
+  const out = await h.page.evaluate(cases => cases.map(([before, style]) => {
+    const v = foolscap.view
+    // The outermost brackets mark the selection.
+    let a = before.indexOf(before.includes('|') ? '|' : '['), b = before.includes('|') ? a : before.lastIndexOf(']') - 1
+    const text = before.includes('|') ? before.replace('|', '') : before.slice(0, a) + before.slice(a + 1, b + 1) + before.slice(b + 2)
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } }); v.dispatch({ selection: { anchor: a, head: b } })
+    const pressed = () => document.getElementById(style)!.getAttribute('aria-pressed')
+    const was = pressed()
+    document.getElementById(style)!.click()
+    const s = v.state.selection.main, t = v.state.doc.toString()
+    return [s.empty ? t.slice(0, s.from) + '|' + t.slice(s.from) : t.slice(0, s.from) + '[' + t.slice(s.from, s.to) + ']' + t.slice(s.to), was, pressed()]
+  }), cases)
+  const wrong = cases.flatMap(([before, style, want], i) => out[i][0] === want && (before.includes('|') || out[i][1] !== out[i][2]) ? [] : [`${style} ${JSON.stringify(before)}: ${JSON.stringify(out[i])}, not ${JSON.stringify(want)}`])
+  ok(!wrong.length, wrong.join('\n     '))
+})
+
+test('a style chosen before typing applies to what is typed', '', async h => {
+  const k = h.page.keyboard, press = (s: string) => h.page.locator('#' + s).click(), on = () => h.page.evaluate(() => ['bold', 'italic', 'strike'].filter(s => document.getElementById(s)!.getAttribute('aria-pressed') === 'true'))
+  await h.put(0); await press('strike'); eq(await h.text(), '', 'nothing inserted yet'); eq(await on(), ['strike'])
+  await k.type('gone'); eq(await h.text(), '~~gone~~'); eq(await on(), ['strike'])
+  await press('strike'); eq(await on(), [])
+  await k.type(' and '); await press('bold'); await k.press('Control+i'); eq(await on(), ['bold', 'italic'])
+  await k.type('both'); eq(await h.text(), '~~gone~~ and ***both***')
+  await h.put(3); eq(await on(), ['strike'])
+  await k.press('Control+a'); await press('bold'); await k.press('Control+z'); eq(await h.text(), '~~gone~~ and ***both***', 'one undo step')
 })
 
 test('typing inside emphasis rewraps as if markers were hidden', S.repeat(4), async h => {
@@ -520,6 +589,18 @@ test('front matter shows as a title and a table', '---\ntitle: "Catio 3: Let’s
 test('justified, indented text is the default', LONG, async h => {
   const u = await h.page.evaluate(() => foolscap.view.state.field(foolscap.layoutField).units.filter(u => u.kind === 'p').slice(0, 3).map(u => [u.justify, u.first]))
   eq(u, [[true, 0], [true, 24], [true, 24]])
+})
+
+test('new defaults reach people with stored settings (default)', LONG, async h => {
+  const font = () => h.page.evaluate(() => getComputedStyle(foolscap.view.contentDOM).fontFamily)
+  ok(/^"?Times New Roman/.test(await font()), 'Times is the default')
+  const stored = () => h.page.evaluate(() => JSON.parse(localStorage['foolscap.settings']))
+  await setUp(h, { size: 11 }); eq(await stored(), { size: 11 }, 'only what was chosen is stored')
+  // What an earlier version stored after changing just the size.
+  await h.page.evaluate(() => { localStorage['foolscap.settings'] = JSON.stringify({ paper: 'a4', customW: 210, customH: 297, marginX: 25, marginY: 25, font: 'serif', size: 11, leading: 1.5, gap: 0.5, paragraphs: 'gap', indent: 1.5, justify: false, zoom: 'fit' }) })
+  await h.page.reload(); await h.page.waitForFunction(() => window.foolscap)
+  ok(/^"?Times New Roman/.test(await font()), 'the old default font is dropped')
+  await setUp(h, { font: 'courier' }); eq(await stored(), { font: 'courier', size: 11 })
 })
 
 test('the draft survives a reload', 'start', async h => {

@@ -120,7 +120,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const { view, inner, dom } = this
     if (!inner || !dom) return
     const r = dom.getBoundingClientRect(), s = view.scrollDOM.getBoundingClientRect()
-    const margin = 72 * view.scaleY
+    const margin = 28 * view.scaleY
     const top = s.top + margin, bottom = s.bottom - margin
     if (r.height > bottom - top) inner.dispatch({ effects: EditorView.scrollIntoView(inner.state.selection.main.head) })
     else if (r.top < top) view.scrollDOM.scrollTop -= (top - r.top) / view.scaleY

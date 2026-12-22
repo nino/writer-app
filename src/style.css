@@ -11,9 +11,20 @@
   --mark: light-dark(#f8e58c, #6a5a14);
   --edge: light-dark(#0002, #0008);
   --bar: light-dark(#dcdeda, #333735);
-  /* Offset of a sheet's shadow on the screen, whatever the zoom. */
+  /* A sheet's shadow and outline on the screen, whatever the zoom. */
   --shadow: 3px;
-  --ui: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --outline: 1px;
+  /* Light falls on raised edges from the top left. */
+  --lit: light-dark(#fff, #6b716d);
+  --shade: light-dark(#8b8e89, #1d1f1e);
+  --dark-edge: light-dark(#404040, #000);
+  --raised: var(--lit) var(--dark-edge) var(--dark-edge) var(--lit);
+  --sunken: var(--shade) var(--lit) var(--lit) var(--shade);
+  --field: light-dark(#fff, #1f2221);
+  --title: linear-gradient(90deg, #000080, #1084d0);
+  --ui: Tahoma, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* For the few small texts on the page itself. */
+  --plain: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 :root[data-theme=light] { color-scheme: light }
 :root[data-theme=dark] { color-scheme: dark }
@@ -27,51 +38,125 @@ body { background: var(--desk); color: var(--ink); font: 14px/1.4 var(--ui); ove
 #desk { position: relative; flex: 1; min-height: 0; overflow: hidden }
 #scaler { transform-origin: 0 0 }
 #bar {
-  position: relative; z-index: 5; padding: 6px 6px 6px 16px;
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px;
+  position: relative; z-index: 5; padding: 5px 10px 5px 5px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; box-shadow: inset 0 1px var(--lit);
   background: var(--bar); border-bottom: 1px solid light-dark(#8b8e89, #000);
 }
 .doc { display: flex; align-items: center; gap: 10px; min-width: 0 }
-/* The desktop app has a title bar and menus for these. */
-.desktop :is(#name, #new, #open, #save, #print) { display: none }
-#name { font: 600 14px var(--ui); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 5px; padding: 6px; margin-left: -6px; field-sizing: content; min-width: 90px; max-width: 40vw }
-#name:not(:read-only):hover, #name:not(:read-only):focus { border-color: var(--faint) }
+/* The desktop app has a title bar for this. */
+.desktop #name { display: none }
+#name { font: 600 14px var(--ui); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 0; padding: 3px 6px; text-align: right; field-sizing: content; min-width: 90px; max-width: 40vw }
+#name:not(:read-only):is(:hover, :focus) { border-color: var(--sunken); background: var(--field) }
 #saved { color: var(--soft); white-space: nowrap }
-nav { display: flex; flex-wrap: wrap }
-button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; border-radius: 5px; padding: 8px 10px; cursor: pointer }
-button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--ink) 10%, transparent) }
-:is(button, input, select):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px }
-#panel {
-  position: absolute; z-index: 6; top: 52px; right: 20px; width: min(320px, calc(100vw - 40px)); padding: 16px;
-  display: grid; gap: 14px; background: var(--paper); border-radius: 8px; box-shadow: 0 8px 30px var(--edge), 0 0 0 1px var(--line-c);
+nav { display: flex; flex-wrap: wrap; gap: 3px }
+button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; padding: 8px 10px; cursor: default }
+:is(#bar, #status, #panel, #notice, .cm-panel) button:not([name=close]) {
+  display: flex; align-items: center; gap: 6px; background: var(--bar); font-size: 13px; line-height: 18px; padding: 3px 8px;
+  border: 1px solid; border-color: var(--raised); box-shadow: inset -1px -1px var(--shade);
 }
-#panel label { display: grid; gap: 4px; color: var(--soft); font-size: 13px; align-content: end }
-#panel label.check { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 14px }
-#panel .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
-#panel :is(input, select) { font: 15px var(--ui); color: var(--ink); background: var(--tint); border: 1px solid var(--line-c); border-radius: 5px; padding: 7px 8px; width: 100%; height: 36px }
-#panel input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--blue) }
-#notice { position: absolute; z-index: 7; top: 58px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 10px 14px; background: var(--ink); color: var(--paper); border-radius: 8px }
-#notice button { color: inherit; text-decoration: underline; text-underline-offset: 3px; padding: 4px 6px; margin-left: 8px }
-#count { position: absolute; z-index: 4; right: 26px; bottom: 14px; padding: 7px 13px; border-radius: 99px; background: var(--paper); color: var(--soft); box-shadow: 0 0 0 1px var(--line-c); font-variant-numeric: tabular-nums; pointer-events: none }
-#count b { color: var(--ink); font-size: 16px }
-#count span { margin-left: 10px }
+/* Pressed: the light comes from the other side and the label moves. */
+:is(#bar, #status, #panel, #notice, .cm-panel) button:not([name=close]):is(:active, [aria-expanded=true], [aria-pressed=true]) {
+  border-color: var(--dark-edge) var(--lit) var(--lit) var(--dark-edge); box-shadow: inset 1px 1px var(--shade); padding: 4px 7px 2px 9px;
+}
+/* An etched line between groups. */
+.divider { width: 2px; margin: 2px 4px; background: linear-gradient(90deg, var(--shade) 50%, var(--lit) 50%) }
+.icon { display: block; flex: none }
+:is(button, input, select):focus-visible { outline: 1px dotted var(--ink); outline-offset: 1px }
+button:focus-visible { outline-offset: -4px }
+/* Windows and messages on top of the desk. */
+#panel, #notice, #scaler .cm-panels.cm-panels-top {
+  background: var(--bar); color: var(--ink); border: 1px solid; border-color: var(--raised); outline: 1px solid #000;
+  box-shadow: inset -1px -1px var(--shade), 4px 4px 0 #0004;
+}
+#panel { position: absolute; z-index: 6; overflow: auto; width: min(300px, calc(100vw - 24px)); padding: 3px; font-size: 12px }
+#panel .title { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 2px 7px; background: var(--title); color: #fff; font-weight: 700; font-size: 13px }
+#panel .title button { padding: 0 1px }
+#panel .body { display: grid; gap: 10px; padding: 10px 8px 8px }
+#panel fieldset { display: grid; gap: 9px; margin: 0; min-width: 0; padding: 6px 10px 10px; border: 1px solid var(--shade); box-shadow: 1px 1px var(--lit), inset 1px 1px var(--lit) }
+#panel legend { padding: 0 4px; margin-left: -4px }
+#panel label { display: grid; gap: 3px; align-content: end }
+#panel label.check { display: flex; align-items: center; gap: 7px; justify-self: start }
+#panel .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+#done { justify-self: end; min-width: 76px; justify-content: center }
+/* Fields look cut into the surface. */
+#panel :is(input, select), #scaler .cm-panel .cm-textfield {
+  appearance: none; font: 13px/18px var(--ui); color: var(--ink); background: var(--field); width: 100%; height: 24px; margin: 0; padding: 2px 5px;
+  border: 1px solid; border-color: var(--sunken); border-radius: 0; box-shadow: inset 1px 1px var(--dark-edge);
+}
+#panel select {
+  --edge-l: linear-gradient(var(--lit), var(--lit)) no-repeat; --edge-d: linear-gradient(var(--dark-edge), var(--dark-edge)) no-repeat;
+  padding-right: 24px;
+  background:
+    conic-gradient(from -45deg at 50% 100%, var(--ink) 90deg, #0000 0) right 6px center / 8px 4px no-repeat,
+    var(--edge-l) right 18px center / 1px 20px, var(--edge-l) right 1px top 1px / 18px 1px,
+    var(--edge-d) right 1px center / 1px 20px, var(--edge-d) right 1px bottom 1px / 18px 1px,
+    linear-gradient(var(--bar), var(--bar)) right 1px center / 18px 20px no-repeat, var(--field);
+}
+#panel option { background: var(--field) }
+input[type=checkbox] {
+  appearance: none; flex: none; width: 15px !important; height: 15px !important; padding: 0 !important; margin: 0; display: grid; place-items: center;
+  background: var(--field); border: 1px solid; border-color: var(--sunken); border-radius: 0; box-shadow: inset 1px 1px var(--dark-edge);
+}
+input[type=checkbox]:checked::before { content: ''; width: 9px; height: 9px; translate: .5px .5px; background: var(--ink); clip-path: polygon(0 34%, 34% 67%, 100% 0, 100% 34%, 34% 100%, 0 67%) }
+#notice { position: absolute; z-index: 7; top: 52px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
 
+#status {
+  position: relative; z-index: 5; display: flex; justify-content: space-between; gap: 8px; padding: 3px;
+  background: var(--bar); border-top: 1px solid light-dark(#8b8e89, #000); box-shadow: inset 0 1px var(--lit);
+  font-size: 13px; line-height: 20px; white-space: nowrap; color: var(--ink); font-variant-numeric: tabular-nums;
+}
+#count { display: flex; gap: 3px; min-width: 0; overflow: hidden }
+/* Panes that look pressed into the bar. */
+#count span, #percent { padding: 1px 9px; border: 1px solid; border-color: var(--sunken) }
+#zooming { display: flex; align-items: center; gap: 3px }
+#percent { min-width: 54px; text-align: right }
+/* A groove with a notch at 100 %, and a raised rectangular handle. */
+#zoom {
+  appearance: none; width: 140px; height: 22px; margin: 0 4px; cursor: default;
+  background: linear-gradient(var(--faint), var(--faint)) center / 1px 14px no-repeat, linear-gradient(light-dark(#8b8e89, #151716) 50%, light-dark(#fff, #4b504d) 50%) center / 100% 2px no-repeat;
+}
+#zoom::-webkit-slider-thumb { appearance: none; width: 9px; height: 18px; background: var(--bar); border: 1px solid; border-color: light-dark(#fff, #7b827d) light-dark(#4b4e4a, #000) light-dark(#4b4e4a, #000) light-dark(#fff, #7b827d); box-shadow: 0 0 0 1px light-dark(#8b8e89, #000) }
+#zoom::-moz-range-thumb { width: 9px; height: 18px; background: var(--bar); border: 1px solid var(--faint); border-radius: 0 }
 
 /* ---- the desk and the sheets */
 #scaler .cm-editor { height: 100%; outline: none }
 #scaler .cm-scroller { font: inherit; line-height: inherit; overflow: auto; position: relative }
 #scaler .cm-content.typo {
-  flex: none; box-sizing: content-box; margin: 24px auto 72px; padding: var(--my) var(--mx);
-  background: var(--paper); caret-color: var(--blue); min-height: 0; --s: calc(var(--shadow) / var(--z, 1)); box-shadow: var(--s) var(--s) 0 #000;
+  flex: none; box-sizing: content-box; margin: 24px auto 32px; padding: var(--my) var(--mx);
+  background: var(--paper); caret-color: var(--blue); min-height: 0; --s: calc(var(--shadow) / var(--z, 1)); --o: calc(var(--outline) / var(--z, 1)); box-shadow: 0 0 0 var(--o) #000, var(--s) var(--s) 0 var(--o) #000;
 }
+/* A classic scrollbar, always 16 px wide on the screen. */
+#scaler > .cm-editor > .cm-scroller { overflow-y: scroll }
+.cm-scroller::-webkit-scrollbar { width: calc(16px / var(--z, 1)); height: calc(16px / var(--z, 1)) }
+.cm-scroller::-webkit-scrollbar-track { background: conic-gradient(var(--bar) 25%, var(--field) 0 50%, var(--bar) 0 75%, var(--field) 0) 0 0 / 2px 2px }
+.cm-scroller::-webkit-scrollbar-corner { background: var(--bar) }
+.cm-scroller::-webkit-scrollbar-thumb, .cm-scroller::-webkit-scrollbar-button:single-button {
+  background-color: var(--bar); border: calc(1px / var(--z, 1)) solid; border-color: var(--raised); box-shadow: inset calc(-1px / var(--z, 1)) calc(-1px / var(--z, 1)) var(--shade);
+}
+.cm-scroller::-webkit-scrollbar-thumb { min-height: calc(24px / var(--z, 1)) }
+.cm-scroller::-webkit-scrollbar-button:single-button {
+  display: block; width: calc(16px / var(--z, 1)); height: calc(16px / var(--z, 1)); background-position: center; background-repeat: no-repeat;
+  --long: calc(8px / var(--z, 1)); --short: calc(4px / var(--z, 1));
+}
+.cm-scroller::-webkit-scrollbar-button:single-button:active { border-color: var(--sunken); box-shadow: none }
+.cm-scroller::-webkit-scrollbar-button:single-button:vertical { background-size: var(--long) var(--short) }
+.cm-scroller::-webkit-scrollbar-button:single-button:horizontal { background-size: var(--short) var(--long) }
+.cm-scroller::-webkit-scrollbar-button:single-button:vertical:decrement { background-image: conic-gradient(from 135deg at 50% 0, var(--ink) 90deg, #0000 0) }
+.cm-scroller::-webkit-scrollbar-button:single-button:vertical:increment { background-image: conic-gradient(from -45deg at 50% 100%, var(--ink) 90deg, #0000 0) }
+.cm-scroller::-webkit-scrollbar-button:single-button:horizontal:decrement { background-image: conic-gradient(from 45deg at 0 50%, var(--ink) 90deg, #0000 0) }
+.cm-scroller::-webkit-scrollbar-button:single-button:horizontal:increment { background-image: conic-gradient(from 225deg at 100% 50%, var(--ink) 90deg, #0000 0) }
 .gap, .filler { display: block; position: relative; user-select: none; cursor: text; text-align: left }
 .gap { text-indent: 0; z-index: 1; width: var(--page-w) }
-.gap-desk { position: absolute; bottom: var(--my); height: 28px; left: -12px; right: -12px; background: var(--desk) }
-/* The shadow below a sheet, and the corner where the next one's has not started yet. */
-.gap-desk::before, .gap-desk::after { content: ''; position: absolute; height: var(--s) }
-.gap-desk::before { top: 0; left: calc(12px + var(--s)); right: calc(12px - var(--s)); background: #000 }
-.gap-desk::after { top: 100%; right: calc(12px - var(--s)); width: var(--s); background: var(--desk) }
-.gap-foot, .sheet-foot { position: absolute; font: 400 12px/16px var(--ui); color: var(--faint); text-align: center; left: 0; right: 0 }
+/* Between two sheets: the outline and shadow below the first, and the outline above the second. */
+.gap-desk {
+  position: absolute; bottom: var(--my); height: 28px; left: -12px; right: -12px;
+  --w: calc(100% - 24px + 2 * var(--o)); --x: calc(12px - var(--o)); --black: linear-gradient(#000, #000) no-repeat;
+  background: var(--black) var(--x) 0 / var(--w) var(--o), var(--black) var(--x) 100% / var(--w) var(--o), var(--desk);
+}
+.gap-desk::before { content: ''; position: absolute; top: 0; height: calc(var(--s) + var(--o)); left: calc(var(--x) + var(--s)); right: calc(var(--x) - var(--s)); background: #000 }
+/* The corner where the second one's shadow has not started yet. */
+.gap-desk::after { content: ''; position: absolute; top: 100%; height: calc(var(--s) - var(--o)); right: calc(var(--x) - var(--s)); width: var(--s); background: var(--desk) }
+.gap-foot, .sheet-foot { position: absolute; font: 400 12px/16px var(--plain); color: var(--faint); text-align: center; left: 0; right: 0 }
 .gap-foot { bottom: calc(var(--my) + 28px + var(--my) / 2 - 8px) }
 .filler .gap-foot { bottom: calc(var(--my) / -2 - 8px) }
 
@@ -102,8 +187,8 @@ button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--
 .t-u { text-decoration: underline; text-underline-offset: .15em }
 .t-link { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .15em }
 .t-img { color: var(--soft); font-style: italic }
-.t-code { font-family: 'IBM Plex Mono', monospace; font-size: .85em; background: var(--tint); border-radius: 3px }
-.t-kbd { font-family: var(--ui); font-size: .8em; box-shadow: 0 0 0 1px var(--faint); border-radius: 3px }
+.t-code { font-family: 'IBM Plex Mono', monospace; font-size: .85em; background: var(--tint); border-radius: 0 }
+.t-kbd { font-family: var(--plain); font-size: .8em; box-shadow: 0 0 0 1px var(--faint); border-radius: 0 }
 .t-mark { background: var(--mark) }
 .t-sub { font-size: .7em; vertical-align: sub }
 .t-sup { font-size: .7em; vertical-align: super }
@@ -120,7 +205,7 @@ button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--
 /* ---- rendered boxes */
 .box { position: relative; overflow: hidden; contain: paint; cursor: pointer }
 .box-ghost { overflow: visible; contain: none }
-.ghost-tag { position: absolute; right: calc(100% + 10px); top: -9px; font: 400 11px/18px var(--ui); color: var(--soft); background: var(--tint); border-radius: 4px; padding: 0 6px; white-space: nowrap }
+.ghost-tag { position: absolute; right: calc(100% + 10px); top: -9px; font: 400 11px/18px var(--ui); color: var(--soft); background: var(--tint); padding: 0 6px; white-space: nowrap }
 .box-content { display: flow-root; white-space: normal; overflow-wrap: anywhere }
 .box-content > :first-child { margin-top: 0 }
 .box-content > :last-child { margin-bottom: 0 }
@@ -145,23 +230,28 @@ button:hover, button[aria-expanded=true] { background: color-mix(in srgb, var(--
 
 .source-box {
   position: absolute; z-index: 3; padding: 8px 12px;
-  background: var(--paper); border: 1px solid var(--blue); border-radius: 6px; box-shadow: 0 10px 34px var(--edge), 0 2px 6px var(--edge);
+  background: var(--paper); border: 1px solid #000; box-shadow: 0 0 0 1px var(--bar), 0 0 0 2px #000, 5px 5px 0 #0004;
 }
-.source-label { position: absolute; right: 8px; bottom: calc(100% + 1px); font: 600 11px/18px var(--ui); color: var(--paper); background: var(--blue); padding: 0 8px; border-radius: 4px 4px 0 0 }
+.source-label { position: absolute; right: 8px; bottom: calc(100% + 3px); font: 700 11px/18px var(--ui); color: #fff; background: #000080; padding: 0 8px }
 #scaler .source-box .cm-editor { height: auto }
 .source-box .cm-content { font: 13px/21px 'IBM Plex Mono', monospace; padding: 0; caret-color: var(--blue) }
 .source-box .cm-line { padding: 0 }
 
 .cm-panels { font: 14px var(--ui) }
-#scaler .cm-panels.cm-panels-top { position: absolute; z-index: 5; top: 12px; left: 50%; right: auto; translate: -50%; width: min(560px, 94%); background: var(--paper); color: var(--ink); border: 0; border-radius: 8px; box-shadow: 0 8px 30px var(--edge), 0 0 0 1px var(--line-c) }
-#scaler .cm-panel.cm-search { padding: 10px 30px 10px 12px }
+#scaler .cm-panels.cm-panels-top { position: absolute; z-index: 5; top: 12px; left: 50%; right: auto; translate: -50%; width: min(620px, 94%) }
+#scaler .cm-panel :is(.cm-button, .cm-textfield) { vertical-align: middle; margin: 2px 4px 2px 0 }
+#scaler .cm-panel .cm-button { display: inline-flex; background: var(--bar) }
+#scaler .cm-panel .cm-textfield { width: 190px }
+#scaler .cm-panel label { display: inline-flex; align-items: center; gap: 5px; margin-right: 8px; font-size: 12px }
+#scaler .cm-panel.cm-search { padding: 8px 26px 8px 10px }
 #scaler .cm-searchMatch { background: var(--mark) }
 
 /* ---- hidden measuring sheet and print */
 #measure { position: absolute; left: -9999px; top: 0; visibility: hidden; contain: layout style }
 #paper-out { display: none }
 @media (max-width: 640px) {
-  #bar { padding-left: 12px } #saved { display: none } button { padding: 8px } #panel { top: 88px }
+  #saved, nav span { display: none }
+  #zoom { width: 70px } #fit, .words { display: none } #count span { padding: 1px 5px }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }
 @media print {

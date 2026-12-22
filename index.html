@@ -8,50 +8,66 @@
 <body>
 <div id="app">
   <header id="bar">
+    <nav>
+      <button id="new" type="button" title="New"><span>New</span></button>
+      <button id="open" type="button" title="Open"><span>Open</span></button>
+      <button id="save" type="button" title="Save"><span>Save</span></button>
+      <button id="print" type="button" title="Print or PDF"><span>Print or PDF</span></button>
+      <button id="setup" type="button" aria-expanded="false" aria-controls="panel" title="Page setup"><span>Page setup</span></button>
+      <i class="divider"></i>
+      <button id="bold" type="button" aria-label="Bold" title="Bold" aria-pressed="false"></button>
+      <button id="italic" type="button" aria-label="Italic" title="Italic" aria-pressed="false"></button>
+      <button id="strike" type="button" aria-label="Strikethrough" title="Strikethrough" aria-pressed="false"></button>
+    </nav>
     <div class="doc">
       <input id="name" aria-label="File name" spellcheck="false" autocomplete="off">
       <span id="saved" role="status"></span>
     </div>
-    <nav>
-      <button id="new" type="button">New</button>
-      <button id="open" type="button">Open</button>
-      <button id="save" type="button">Save</button>
-      <button id="print" type="button">Print or PDF</button>
-      <button id="setup" type="button" aria-expanded="false" aria-controls="panel">Page setup</button>
-    </nav>
   </header>
   <div id="notice" role="alert" hidden></div>
-  <form id="panel" hidden aria-label="Page setup">
-    <label>Paper <select id="paper" name="paper"></select></label>
-    <div class="pair" id="custom">
-      <label>Width, mm <input id="customW" name="customW" type="number" min="70" max="600"></label>
-      <label>Height, mm <input id="customH" name="customH" type="number" min="70" max="900"></label>
-    </div>
-    <div class="pair">
-      <label>Side margins, mm <input id="marginX" name="marginX" type="number" min="0" max="100"></label>
-      <label>Top and bottom, mm <input id="marginY" name="marginY" type="number" min="0" max="100"></label>
-    </div>
-    <label>Typeface <select id="font" name="font"></select></label>
-    <div class="pair">
-      <label>Size, pt <input id="size" name="size" type="number" min="6" max="36" step="0.5"></label>
-      <label>Line spacing <input id="leading" name="leading" type="number" min="1" max="3" step="0.05"></label>
-    </div>
-    <div class="pair">
-      <label>Paragraphs <select id="paragraphs" name="paragraphs">
-        <option value="gap">Spaced</option><option value="indent">Indented</option>
-      </select></label>
-      <label id="for-gap">Space, lines <input id="gap" name="gap" type="number" min="0" max="2" step="0.25"></label>
-      <label id="for-indent">First line, em <input id="indent" name="indent" type="number" min="0" max="10" step="0.25"></label>
-    </div>
-    <label class="check"><input id="justify" name="justify" type="checkbox"> Justify text</label>
-    <div class="pair">
-      <label>Zoom <select id="zoom" name="zoom">
-        <option value="fit">Fit</option><option>75</option><option>100</option><option>125</option><option>150</option><option>200</option>
-      </select></label>
+  <form id="panel" hidden role="dialog" aria-label="Page setup">
+    <div class="title"><span>Page setup</span><button id="close-setup" type="button" aria-label="Close"></button></div>
+    <div class="body">
+      <fieldset><legend>Paper</legend>
+        <label>Size <select id="paper" name="paper"></select></label>
+        <div class="pair" id="custom">
+          <label>Width, mm <input id="customW" name="customW" type="number" min="70" max="600"></label>
+          <label>Height, mm <input id="customH" name="customH" type="number" min="70" max="900"></label>
+        </div>
+        <div class="pair">
+          <label>Side margins, mm <input id="marginX" name="marginX" type="number" min="0" max="100"></label>
+          <label>Top and bottom, mm <input id="marginY" name="marginY" type="number" min="0" max="100"></label>
+        </div>
+      </fieldset>
+      <fieldset><legend>Text</legend>
+        <label>Typeface <select id="font" name="font"></select></label>
+        <div class="pair">
+          <label>Size, pt <input id="size" name="size" type="number" min="6" max="36" step="0.5"></label>
+          <label>Line spacing <input id="leading" name="leading" type="number" min="1" max="3" step="0.05"></label>
+        </div>
+        <div class="pair">
+          <label>Paragraphs <select id="paragraphs" name="paragraphs">
+            <option value="gap">Spaced</option><option value="indent">Indented</option>
+          </select></label>
+          <label id="for-gap">Space, lines <input id="gap" name="gap" type="number" min="0" max="2" step="0.25"></label>
+          <label id="for-indent">First line, em <input id="indent" name="indent" type="number" min="0" max="10" step="0.25"></label>
+        </div>
+        <label class="check"><input id="justify" name="justify" type="checkbox"> Justify text</label>
+      </fieldset>
+      <button id="done" type="button">Close</button>
     </div>
   </form>
   <main id="desk"><div id="scaler"></div></main>
-  <footer id="count" aria-live="off"></footer>
+  <footer id="status">
+    <div id="count" aria-live="off"></div>
+    <div id="zooming">
+      <button id="fit" type="button" title="Fit the page to the window">Fit</button>
+      <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+      <input id="zoom" type="range" min="-2" max="2" step="0.05" aria-label="Zoom">
+      <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+      <output id="percent" for="zoom"></output>
+    </div>
+  </footer>
 </div>
 <div id="measure" class="typo" aria-hidden="true"></div>
 <div id="paper-out" aria-hidden="true"></div>

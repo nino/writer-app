@@ -1,5 +1,6 @@
 import { EditorSelection, Prec, type SelectionRange } from '@codemirror/state'
 import { EditorView, keymap, type Command } from '@codemirror/view'
+import { toggle } from './format'
 import { layoutField, place, unitAt, unitIndexAt } from './layout'
 import { lineBreaks } from './measure'
 
@@ -54,19 +55,6 @@ const backspace: Command = view => {
   const { u, from } = unitAt(view.state, main.head)
   if (!u.prefix.length || main.head !== from + u.prefix.length) return false
   view.dispatch({ changes: { from, to: main.head }, userEvent: 'delete.backward' })
-  return true
-}
-
-const wrap = (mark: string): Command => view => {
-  const { state } = view
-  view.dispatch(state.changeByRange(r => {
-    const n = mark.length
-    const { from, to } = r
-    if (state.sliceDoc(from - n, from) === mark && state.sliceDoc(to, to + n) === mark) {
-      return { changes: [{ from: from - n, to: from }, { from: to, to: to + n }], range: EditorSelection.range(from - n, to - n) }
-    }
-    return { changes: [{ from, insert: mark }, { from: to, insert: mark }], range: EditorSelection.range(from + n, to + n) }
-  }), { userEvent: 'input', scrollIntoView: true })
   return true
 }
 
@@ -125,6 +113,7 @@ export const writingKeys = Prec.high(keymap.of([
   { key: 'ArrowDown', run: go(1, false), shift: go(1, true) },
   { key: 'PageUp', run: go(-1, false, true), shift: go(-1, true, true) },
   { key: 'PageDown', run: go(1, false, true), shift: go(1, true, true) },
-  { key: 'Mod-b', run: wrap('**') },
-  { key: 'Mod-i', run: wrap('*') },
+  { key: 'Mod-b', run: toggle('bold') },
+  { key: 'Mod-i', run: toggle('italic') },
+  { key: 'Mod-Shift-x', run: toggle('strike') },
 ]))

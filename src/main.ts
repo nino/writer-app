@@ -5,7 +5,7 @@ import { EditorState, Text } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands'
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
-import { computeMetrics, metricsCSS, DEFAULTS, PAPERS, FONTS, type Settings } from './settings'
+import { computeMetrics, metricsCSS, chosen, restore, DEFAULTS, PAPERS, FONTS, type Settings } from './settings'
 import { frontMatter } from './markdown'
 import { setSheet } from './measure'
 import { clearInfo } from './units'
@@ -15,7 +15,9 @@ import { settler, settleNow, settled } from './settle'
 import { reveal, clicks } from './reveal'
 import { sourceBox } from './sourcebox'
 import { writingKeys } from './keys'
+import { formatting, hasStyle, toggle as toggleStyle, type Style } from './format'
 import { renderPages } from './print'
+import { addIcons } from './icons'
 import * as files from './files'
 import type { Command } from '../electron/bridge'
 
@@ -24,7 +26,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 // ---- page setup
 
 const settings: Settings = { ...DEFAULTS }
-try { Object.assign(settings, JSON.parse(localStorage.getItem('foolscap.settings') ?? '{}')) } catch { /* defaults */ }
+try { Object.assign(settings, restore(localStorage.getItem('foolscap.settings'))) } catch { /* defaults */ }
 
 const sheetCSS = document.head.appendChild(document.createElement('style'))
 setSheet($('measure'))
@@ -42,12 +44,69 @@ const faces = (font: string) => ['400', 'italic 400', '700', 'italic 700'].flatM
 const fontsReady = (font: string) => faces(font).every(f => document.fonts.check(f, SAMPLE))
 const loadFonts = (font: string) => Promise.all(faces(font).map(f => document.fonts.load(f, SAMPLE))).catch(() => {})
 
+/** Width of the scrollbar on the screen, as in the stylesheet. */
+const SCROLLBAR = 16
+
 function applyZoom() {
   const desk = $('desk'), { pageW } = getMetrics()
-  const fit = Math.min(1, desk.clientWidth / (pageW + 24))
+  const fit = Math.min(1, (desk.clientWidth - SCROLLBAR) / (pageW + 24))
   const z = settings.zoom === 'fit' ? fit : (+settings.zoom || 100) / 100
   $('scaler').style.cssText = `width:${desk.clientWidth / z}px;height:${desk.clientHeight / z}px;transform:scale(${z});--z:${z}`
+  $<HTMLInputElement>('zoom').value = String(Math.log2(z))
+  $('zoom').ariaValueText = $('percent').textContent = `${Math.round(z * 100)}%`
+  $('fit').setAttribute('aria-pressed', String(settings.zoom === 'fit'))
   view?.requestMeasure()
+}
+
+/** The text that stays in place while zooming, and where in the window it is. Kept
+ * for a whole drag of the slider, so that rounding does not add up. */
+let held: { pos: number; y: number; x: number } | null = null
+let letGo = 0
+
+function zoomTo(zoom: string) {
+  const s = view.scrollDOM
+  if (!held) {
+    const r = s.getBoundingClientRect(), sheet = view.contentDOM.getBoundingClientRect()
+    const pos = view.posAtCoords({ x: sheet.left + sheet.width / 2, y: r.top + r.height / 2 }, false)
+    held = { pos, y: view.coordsAtPos(pos)?.top ?? r.top, x: (s.scrollLeft + s.clientWidth / 2) / s.scrollWidth }
+  }
+  clearTimeout(letGo)
+  letGo = window.setTimeout(() => { held = null }, 400)
+  settings.zoom = zoom
+  keepSettings()
+  applyZoom()
+  const { pos, y, x } = held
+  view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
+  // Text comes into view, gets measured and may move the rest, so look again until it stays.
+  let still = 0, tries = 0
+  const hold = () => {
+    const top = view.coordsAtPos(pos)?.top
+    if (top === undefined) view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
+    else if (Math.abs(top - y) > 0.5) s.scrollTop += (top - y) / view.scaleY
+    still = top !== undefined && Math.abs(top - y) <= 1 ? still + 1 : 0
+    s.scrollLeft = x * s.scrollWidth - s.clientWidth / 2
+    cancelAnimationFrame(holding)
+    if (still < 3 && ++tries < 12) holding = requestAnimationFrame(hold)
+  }
+  hold()
+}
+let holding = 0
+
+const keepSettings = () => { try { localStorage.setItem('foolscap.settings', JSON.stringify(chosen(settings))) } catch { /* not kept */ } }
+
+function setUpZoom() {
+  const slider = $<HTMLInputElement>('zoom')
+  // Equal steps on the slider multiply the size equally, with 100% in the middle.
+  const go = (v: number) => zoomTo(String(Math.round(2 ** (Math.abs(v) < 0.08 ? 0 : Math.max(-2, Math.min(2, v))) * 100)))
+  slider.oninput = () => go(+slider.value)
+  // The next multiple of ten.
+  const step = (d: number) => {
+    const now = parseInt($('percent').textContent!)
+    zoomTo(String(Math.max(25, Math.min(400, (d > 0 ? Math.floor(now / 10) + 1 : Math.ceil(now / 10) - 1) * 10))))
+  }
+  $('zoom-in').onclick = () => step(1)
+  $('zoom-out').onclick = () => step(-1)
+  $('fit').onclick = () => zoomTo('fit')
 }
 
 // ---- editor
@@ -72,13 +131,15 @@ const makeState = (text: string) => {
   return EditorState.create({
     doc, selection: { anchor: textStart(doc) },
     extensions: [
-      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, writingKeys,
+      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, formatting, writingKeys,
       history(), search({ top: true }),
+      EditorState.phrases.of({ next: 'Next', previous: 'Previous', all: 'All', 'match case': 'Match case', regexp: 'Regexp', 'by word': 'By word', replace: 'Replace', 'replace all': 'Replace all' }),
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ class: 'typo', spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', 'aria-label': 'Document' }),
-      EditorView.scrollMargins.of(() => ({ top: 32, bottom: 72 })),
+      EditorView.scrollMargins.of(() => ({ top: 32, bottom: 32 })),
       EditorView.updateListener.of(u => {
+        if (u.transactions.length) showStyles()
         if (u.docChanged && !loading) changed()
         if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
       }),
@@ -86,16 +147,22 @@ const makeState = (text: string) => {
   })
 }
 
+const STYLE_BUTTONS: Style[] = ['bold', 'italic', 'strike']
+function showStyles() {
+  for (const s of STYLE_BUTTONS) $(s).setAttribute('aria-pressed', String(hasStyle(view.state, s)))
+}
+
 function showCount() {
   const l = view.state.field(layoutField)
   const total = l.breaks.length + 1
-  $('count').innerHTML = `<b>${pagesWritten(l).toFixed(1)}</b> pages <span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span>${l.words.toLocaleString('en')} words</span>`
+  $('count').innerHTML = `<span><b>${pagesWritten(l).toFixed(1)}</b> pages</span> <span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span class="words">${l.words.toLocaleString('en')} words</span>`
 }
 
 function setText(text: string) {
   loading = true
   view.setState(makeState(text))
   loading = false
+  showStyles()
   showCount()
 }
 
@@ -297,7 +364,7 @@ function setUpPanel() {
   const options = (o: Record<string, { label: string }>) => Object.entries(o).map(([k, v]) => new Option(v.label, k))
   $('paper').append(...options(PAPERS), new Option('Custom', 'custom'))
   $('font').append(...options(FONTS))
-  const fields = [...panel.elements] as (HTMLInputElement | HTMLSelectElement)[]
+  const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')]
   for (const f of fields) {
     if (f.type === 'checkbox') (f as HTMLInputElement).checked = !!settings[f.name as keyof Settings]
     else f.value = String(settings[f.name as keyof Settings])
@@ -312,7 +379,7 @@ function setUpPanel() {
     const f = e.target as HTMLInputElement
     if (f.type === 'number' && (f.value === '' || !f.checkValidity())) return
     ;(settings as any)[f.name] = f.type === 'checkbox' ? f.checked : f.type === 'number' ? +f.value : f.value
-    try { localStorage.setItem('foolscap.settings', JSON.stringify(settings)) } catch { /* not kept */ }
+    keepSettings()
     custom()
     const m = computeMetrics(settings)
     if (!fontsReady(m.font)) await loadFonts(m.font)
@@ -320,10 +387,20 @@ function setUpPanel() {
     applyZoom()
     view.dispatch({ effects: relayout.of(null) })
   })
+  $('close-setup').onclick = $('done').onclick = () => { toggle(false); view.focus() }
   panel.onsubmit = e => e.preventDefault()
-  const toggle = (show: boolean) => { panel.hidden = !show; button.setAttribute('aria-expanded', String(show)) }
+  const toggle = (show: boolean) => {
+    panel.hidden = !show
+    button.setAttribute('aria-expanded', String(show))
+    if (!show) return
+    // Below the button, as far as the window has room.
+    const r = button.getBoundingClientRect()
+    panel.style.top = `${r.bottom + 4}px`
+    panel.style.left = `${Math.max(12, Math.min(r.left, innerWidth - panel.offsetWidth - 12))}px`
+    panel.style.maxHeight = `${innerHeight - r.bottom - 16}px`
+  }
   button.onclick = () => toggle(panel.hidden === true)
-  addEventListener('pointerdown', e => { if (!panel.hidden && !panel.contains(e.target as Node) && e.target !== button) toggle(false) })
+  addEventListener('pointerdown', e => { if (!panel.hidden && !panel.contains(e.target as Node) && !button.contains(e.target as Node)) toggle(false) })
   panel.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); view.focus() } })
 }
 
@@ -383,6 +460,13 @@ function setUpDesktop() {
 }
 
 function setUpControls() {
+  addIcons()
+  for (const s of STYLE_BUTTONS) {
+    $(s).title += /Mac|iP/.test(navigator.platform) ? { bold: ' (⌘B)', italic: ' (⌘I)', strike: ' (⇧⌘X)' }[s] : { bold: ' (Ctrl+B)', italic: ' (Ctrl+I)', strike: ' (Ctrl+Shift+X)' }[s]
+    // Pressing the button must not take the cursor out of the text.
+    $(s).onpointerdown = $(s).onmousedown = e => e.preventDefault()
+    $(s).onclick = () => { toggleStyle(s)(view); if (!view.hasFocus && !view.state.field(openBox)) view.focus() }
+  }
   $('new').onclick = () => files.desktop ? files.desktop.newWindow() : replaceDocument(() => adopt('', 'Untitled.md', null, 0))
   $('open').onclick = () => files.desktop ? files.desktop.open() : replaceDocument(async () => {
     const picked = await files.pickToOpen()
@@ -392,7 +476,7 @@ function setUpControls() {
   $('print').onclick = async () => { printPages(); await picturesLoaded(); window.print() }
   addEventListener('beforeprint', () => { if (!$('paper-out').firstChild) printPages() })
   addEventListener('afterprint', clearPages)
-  if (files.embedded) { $('print').hidden = true; $('save').textContent = 'Copy markdown' }
+  if (files.embedded) { $('print').hidden = true; $('save').title = $('save').querySelector('span')!.textContent = 'Copy markdown' }
   const nameField = $<HTMLInputElement>('name')
   nameField.onchange = () => {
     name = nameField.value.trim() || 'Untitled.md'
@@ -475,6 +559,7 @@ async function start() {
   applyZoom()
   showCount()
   setUpPanel()
+  setUpZoom()
   setUpControls()
   if (desktop) setUpDesktop()
   showSaved()

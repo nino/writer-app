@@ -23,7 +23,9 @@ const EXCEPTIONS: Record<string, Record<string, number>> = {
   // 500,000 words, as much as five long novels.
   huge: { 'longest pause meanwhile': 200, 'change margins': 150, 'change paper height only': 150, 'turn on justification': 150 },
   // One line of 100,000 characters. Most of the time goes to CodeMirror and the browser, which redraw the part on screen as a whole.
-  'one paragraph': { 'type at start': 60, 'type at middle': 60, 'type at end': 60, 'type, justified': 60, 'undo the paste': 120, 'paste 15,000 words': 150, 'turn on justification': 250 },
+  'one paragraph': { 'type at start': 60, 'type at middle': 60, 'type at end': 60, 'type, justified': 60, Backspace: 60, 'undo the paste': 120, 'paste 15,000 words': 150, 'turn on justification': 250 },
+  // The longest of a few pauses, which varies between 50 and 140 ms from run to run.
+  formatted: { 'longest pause meanwhile': 160 },
   // The browser lays out and decodes the pictures.
   images: { 'longest pause meanwhile': 250 },
   // All 20,000 lines are one paragraph, which markdown has to read as a whole.

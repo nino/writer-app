@@ -27,7 +27,9 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Return** inserts a blank line and so starts a new paragraph. Shift-Return makes a line break (`\` at the end of the line).
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
-- **Page setup** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified and indented by default. Justified paragraphs are broken into lines as a whole (Knuth–Plass), so that word spaces are as even as possible; an edit can therefore move earlier line breaks of the same paragraph. There is no hyphenation. Text in scripts such as Arabic, Thai or Chinese is left to the browser’s line breaking. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
+- **Bold, italic and strikethrough** are in the toolbar and on Ctrl/⌘ B, I and Shift-X. Without a selection they apply to the word at the cursor, or to what is typed next.
+- **The status bar** has the length, the current page, the word count and the zoom. *Fit* makes the page as wide as the window, up to 100%.
+- **Page setup** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified, indented and set in Times New Roman by default. Justified paragraphs are broken into lines as a whole (Knuth–Plass), so that word spaces are as even as possible; an edit can therefore move earlier line breaks of the same paragraph. There is no hyphenation. Text in scripts such as Arabic, Thai or Chinese is left to the browser’s line breaking. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
 - Files are saved about a second after you stop typing. If another program changed the file in the meantime, the app asks instead of overwriting it.
 
 ## How it works
@@ -45,6 +47,8 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/layout.ts` | Updates the above after each change and draws the gaps between sheets |
 | `src/settle.ts` | Measures the parts far from the screen in the background |
 | `src/reveal.ts` | Hides and shows control characters, pinning line breaks to the measured ones |
+| `src/format.ts` | Bold, italic and strikethrough |
+| `src/icons.ts` | The toolbar’s icons, as pixels in text |
 | `src/sourcebox.ts` | The floating source editor |
 | `src/print.ts` | Printed pages and PDF, from the same layout |
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
@@ -56,7 +60,7 @@ An edit costs about the same in a long document as in a short one:
 - When a lot changes at once (opening a file, changing the margins), the part on screen is measured immediately and the rest is estimated at first. The page count can change until the background work is done.
 - The end-to-end tests make random edits and compare the layout with one built from scratch.
 
-It uses Electron because page breaks depend on the browser engine's text layout. Bundling Chromium and the fonts gives the same breaks on every machine.
+It uses Electron because page breaks depend on the browser engine's text layout. Bundling Chromium and the fonts gives the same breaks on every machine. The exception is Times New Roman, which may not be bundled: where it is not installed, Tinos takes its place, a free font with the same letter widths.
 
 ## Tests
 
