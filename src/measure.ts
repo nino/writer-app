@@ -194,7 +194,7 @@ function readBreaks(u: Unit, el: HTMLElement, from: number, to: number): { break
 }
 
 /** The typeset lines of a unit: source offsets and extra word spacing. The last line is never stretched, but can be shrunk. */
-export function typesetLines(u: Unit): { from: number; to: number; spacing: number }[] {
+export function typesetLines(u: Unit): { from: number; to: number; spacing: number; hyphen: boolean }[] {
   const at = [u.prefix.length, ...lineBreaks(u), u.text.length]
-  return at.slice(0, -1).map((from, i) => ({ from, to: at[i + 1], spacing: (u.justify && u.info?.spacing?.[i]) || 0 }))
+  return at.slice(0, -1).map((from, i) => ({ from, to: at[i + 1], spacing: (u.justify && u.info?.spacing?.[i]) || 0, hyphen: !!u.info?.hyphens?.includes(at[i + 1]) }))
 }

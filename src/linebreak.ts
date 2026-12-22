@@ -3,7 +3,7 @@
  * over the paragraph as a whole. Pure arithmetic: no DOM and no editor types here.
  *
  * D. E. Knuth and M. F. Plass, “Breaking paragraphs into lines”, 1981. The
- * weights are those of plain TeX. There is no hyphenation. */
+ * weights are those of plain TeX. Hyphens are added in `justify.ts`. */
 
 /** A place where a line may end. The first one is the start of the text, the last one its end. */
 export interface Point {

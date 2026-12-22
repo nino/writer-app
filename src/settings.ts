@@ -18,6 +18,8 @@ export interface Settings {
   /** First-line indent, in ems. */
   indent: number
   justify: boolean
+  /** Language to hyphenate justified text in, or 'none'. */
+  hyphens: string
   /** 'fit' or a percentage. */
   zoom: string
 }
@@ -40,7 +42,7 @@ export const FONTS: Record<string, { label: string; css: string }> = {
 
 export const DEFAULTS: Settings = {
   paper: 'a4', customW: 210, customH: 297, marginX: 25, marginY: 25,
-  font: 'times', size: 12, leading: 1.5, gap: 0.5, paragraphs: 'indent', indent: 1.5, justify: true, zoom: 'fit',
+  font: 'times', size: 12, leading: 1.5, gap: 0.5, paragraphs: 'indent', indent: 1.5, justify: true, hyphens: 'en-gb', zoom: 'fit',
 }
 
 /** What to store: only the settings that differ, so that the rest follow the defaults if those change. */
@@ -51,7 +53,7 @@ export const chosen = (s: Settings): Partial<Settings> =>
  * the defaults of the time, which are left out here because nobody chose them. */
 export function restore(json: string | null): Settings {
   const saved: Partial<Settings> = JSON.parse(json ?? '{}')
-  if (Object.keys(DEFAULTS).every(k => k in saved)) {
+  if (Object.keys(DEFAULTS).every(k => k in saved || k === 'hyphens')) {
     const old: Partial<Settings> = { font: 'serif', paragraphs: 'gap', justify: false }
     for (const k of Object.keys(old) as (keyof Settings)[]) if (saved[k] === old[k]) delete saved[k]
   }
@@ -71,6 +73,7 @@ export interface Metrics {
   /** First-line indent, 0 when paragraphs are separated by space. */
   firstLine: number
   justify: boolean
+  hyphens: string
   /** Width of the hanging area for block markers such as `##`. */
   hang: number
   listIndent: number
@@ -104,7 +107,7 @@ export function computeMetrics(s: Settings): Metrics {
     fontSize, line,
     sep: Math.round(line * num(s.gap, 0, 2, 0.5)),
     firstLine: s.paragraphs === 'indent' ? Math.round(fontSize * num(s.indent, 0, 10, 1.5)) : 0,
-    justify: !!s.justify,
+    justify: !!s.justify, hyphens: s.hyphens,
     hang: em * 5,
     listIndent: Math.round(em * 1.7),
     quoteIndent: Math.round(em * 1.4),

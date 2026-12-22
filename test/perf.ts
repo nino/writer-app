@@ -140,7 +140,7 @@ async function measure(paste: string): Promise<Times> {
   out['longest pause meanwhile'] = { median: pause, worst: pause }
   await run('change margins', 4, i => set('marginX', String(24 - i)))
   await run('change paper height only', 4, i => set('marginY', String(24 - i)))
-  await run('turn on justification', 1, () => set('justify', true))
+  await run('turn on justification', 5, () => set('justify', true), () => set('justify', false))
   put(prose(0.5)); await settle()
   await run('type, justified', 15, () => type('a'))
   await run('prepare printing', 2, () => { dispatchEvent(new Event('beforeprint')) }, () => { dispatchEvent(new Event('afterprint')) })

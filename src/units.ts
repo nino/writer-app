@@ -17,6 +17,8 @@ export interface Info {
   breaks?: number[]
   /** Extra word spacing for each typeset line of justified text, in pixels. Negative where spaces are narrower than usual. */
   spacing?: number[]
+  /** The breaks that fall inside a word and need a hyphen. */
+  hyphens?: number[]
 }
 
 export type Kind = 'p' | 'h' | 'code' | 'fence' | 'hr' | 'dim' | 'empty' | 'sep' | 'tail' | 'box'

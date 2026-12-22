@@ -11,10 +11,13 @@ import { layoutField, unitIndexAt, getMetrics, unitAt, place } from './layout'
 import { isStretched, lineBreaks, typesetLines, measureLines, measureBreaks } from './measure'
 
 class Break extends WidgetType {
-  eq() { return true }
+  constructor(readonly hyphen: boolean, readonly br: boolean) { super() }
+  eq(o: Break) { return o.hyphen === this.hyphen && o.br === this.br }
   toDOM() {
     const el = document.createElement('span')
-    el.append(document.createElement('br'))
+    // The stylesheet adds the hyphen, so that it is not part of the text.
+    if (this.hyphen) el.className = 'hyphen'
+    if (this.br) el.append(document.createElement('br'))
     return el
   }
   ignoreEvent() { return false }
@@ -35,7 +38,10 @@ class Bullet extends WidgetType {
 
 export const hangStyle = (w: number) => `width:${w}px;margin-left:${-w}px`
 
-const pin = Decoration.widget({ widget: new Break(), side: -1 })
+const pin = Decoration.widget({ widget: new Break(false, true), side: -1 })
+const hyphenated = Decoration.widget({ widget: new Break(true, true), side: -1 })
+/** At the end of a sheet, where the gap to the next one already ends the line. */
+const onlyHyphen = Decoration.widget({ widget: new Break(true, false), side: -2 })
 const conceal = Decoration.replace({})
 const control = Decoration.mark({ class: 'control' })
 
@@ -94,7 +100,11 @@ function buildFor(state: EditorState, ranges: readonly { from: number; to: numbe
     }
     if (hides.length || stretched) {
       out.push(Decoration.line({ class: 'pinned' }).range(from))
-      for (const b of lineBreaks(u)) if (!gaps.has(from + b)) out.push(pin.range(from + b))
+      for (const b of lineBreaks(u)) {
+        const hyphen = u.justify && u.info!.hyphens?.includes(b)
+        if (!gaps.has(from + b)) out.push((hyphen ? hyphenated : pin).range(from + b))
+        else if (hyphen) out.push(onlyHyphen.range(from + b))
+      }
     }
   }
   return Decoration.set(out, true)

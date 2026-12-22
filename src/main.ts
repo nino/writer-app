@@ -10,12 +10,13 @@ import { frontMatter } from './markdown'
 import { setSheet } from './measure'
 import { clearInfo } from './units'
 import { setBoxSheet, setImageBase, whenStale, clearBoxes } from './boxes'
-import { layoutField, openBox, separators, relayout, staleBoxes, setMetrics, getMetrics, pageOf, pagesWritten } from './layout'
+import { layoutField, openBox, separators, relayout, staleBoxes, setMetrics, getMetrics, pageOf } from './layout'
 import { settler, settleNow, settled } from './settle'
 import { reveal, clicks } from './reveal'
 import { sourceBox } from './sourcebox'
 import { writingKeys } from './keys'
-import { formatting, hasStyle, toggle as toggleStyle, type Style } from './format'
+import { formatting, BUTTONS, keyName } from './format'
+import { LANGUAGES } from './hyphenate'
 import { renderPages } from './print'
 import { addIcons } from './icons'
 import * as files from './files'
@@ -147,15 +148,14 @@ const makeState = (text: string) => {
   })
 }
 
-const STYLE_BUTTONS: Style[] = ['bold', 'italic', 'strike']
 function showStyles() {
-  for (const s of STYLE_BUTTONS) $(s).setAttribute('aria-pressed', String(hasStyle(view.state, s)))
+  for (const { id, on } of BUTTONS) $(id).setAttribute('aria-pressed', String(on(view.state)))
 }
 
 function showCount() {
   const l = view.state.field(layoutField)
   const total = l.breaks.length + 1
-  $('count').innerHTML = `<span><b>${pagesWritten(l).toFixed(1)}</b> pages</span> <span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span class="words">${l.words.toLocaleString('en')} words</span>`
+  $('count').innerHTML = `<span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span class="words">${l.words.toLocaleString('en')} words</span>`
 }
 
 function setText(text: string) {
@@ -364,15 +364,22 @@ function setUpPanel() {
   const options = (o: Record<string, { label: string }>) => Object.entries(o).map(([k, v]) => new Option(v.label, k))
   $('paper').append(...options(PAPERS), new Option('Custom', 'custom'))
   $('font').append(...options(FONTS))
+  $('hyphens').append(new Option('None', 'none'), ...options(LANGUAGES))
   const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')]
   for (const f of fields) {
     if (f.type === 'checkbox') (f as HTMLInputElement).checked = !!settings[f.name as keyof Settings]
     else f.value = String(settings[f.name as keyof Settings])
   }
+  // One highlight for the mouse and the arrow keys.
+  panel.addEventListener('pointermove', e => {
+    const o = (e.target as Element).closest('option')
+    if (o && o !== document.activeElement) o.focus({ preventScroll: true })
+  })
   const custom = () => {
     $('custom').hidden = settings.paper !== 'custom'
     $('for-gap').hidden = settings.paragraphs === 'indent'
     $('for-indent').hidden = settings.paragraphs !== 'indent'
+    $<HTMLSelectElement>('hyphens').disabled = !settings.justify
   }
   custom()
   panel.addEventListener('input', async e => {
@@ -393,14 +400,29 @@ function setUpPanel() {
     panel.hidden = !show
     button.setAttribute('aria-expanded', String(show))
     if (!show) return
-    // Below the button, as far as the window has room.
+    // Below the button at first, and later where it was left.
     const r = button.getBoundingClientRect()
-    panel.style.top = `${r.bottom + 4}px`
-    panel.style.left = `${Math.max(12, Math.min(r.left, innerWidth - panel.offsetWidth - 12))}px`
-    panel.style.maxHeight = `${innerHeight - r.bottom - 16}px`
+    if (!panel.style.left) moveTo(Math.max(12, Math.min(r.left, innerWidth - panel.offsetWidth - 12)), Math.min(r.bottom + 4, innerHeight - panel.offsetHeight - 8))
+    else keepIn()
+    panel.focus()
+  }
+  /** Moves the window, but never so far that its title bar cannot be reached. */
+  const moveTo = (x: number, y: number) => {
+    const bottom = $('status').getBoundingClientRect().top
+    panel.style.left = `${Math.max(60 - panel.offsetWidth, Math.min(x, innerWidth - 60))}px`
+    panel.style.top = `${Math.max(0, Math.min(y, bottom - 24))}px`
+  }
+  const keepIn = () => { if (!panel.hidden) moveTo(parseFloat(panel.style.left), parseFloat(panel.style.top)) }
+  addEventListener('resize', keepIn)
+  const title = panel.querySelector<HTMLElement>('.title')!
+  title.onpointerdown = e => {
+    if (e.button || (e.target as Element).closest('button')) return
+    const x = e.clientX - panel.offsetLeft, y = e.clientY - panel.offsetTop
+    title.setPointerCapture(e.pointerId)
+    title.onpointermove = e => moveTo(e.clientX - x, e.clientY - y)
+    title.onpointerup = title.onpointercancel = () => { title.onpointermove = null }
   }
   button.onclick = () => toggle(panel.hidden === true)
-  addEventListener('pointerdown', e => { if (!panel.hidden && !panel.contains(e.target as Node) && !button.contains(e.target as Node)) toggle(false) })
   panel.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); view.focus() } })
 }
 
@@ -461,11 +483,12 @@ function setUpDesktop() {
 
 function setUpControls() {
   addIcons()
-  for (const s of STYLE_BUTTONS) {
-    $(s).title += /Mac|iP/.test(navigator.platform) ? { bold: ' (⌘B)', italic: ' (⌘I)', strike: ' (⇧⌘X)' }[s] : { bold: ' (Ctrl+B)', italic: ' (Ctrl+I)', strike: ' (Ctrl+Shift+X)' }[s]
+  for (const { id, key, run } of BUTTONS) {
+    const b = $(id)
+    b.title += ` (${keyName(key)})`
     // Pressing the button must not take the cursor out of the text.
-    $(s).onpointerdown = $(s).onmousedown = e => e.preventDefault()
-    $(s).onclick = () => { toggleStyle(s)(view); if (!view.hasFocus && !view.state.field(openBox)) view.focus() }
+    b.onpointerdown = b.onmousedown = e => e.preventDefault()
+    b.onclick = () => { run(view); if (!view.hasFocus && !view.state.field(openBox)) view.focus() }
   }
   $('new').onclick = () => files.desktop ? files.desktop.newWindow() : replaceDocument(() => adopt('', 'Untitled.md', null, 0))
   $('open').onclick = () => files.desktop ? files.desktop.open() : replaceDocument(async () => {
@@ -476,7 +499,7 @@ function setUpControls() {
   $('print').onclick = async () => { printPages(); await picturesLoaded(); window.print() }
   addEventListener('beforeprint', () => { if (!$('paper-out').firstChild) printPages() })
   addEventListener('afterprint', clearPages)
-  if (files.embedded) { $('print').hidden = true; $('save').title = $('save').querySelector('span')!.textContent = 'Copy markdown' }
+  if (files.embedded) { $('print').hidden = true; $('save').title = $('save').ariaLabel = 'Copy markdown' }
   const nameField = $<HTMLInputElement>('name')
   nameField.onchange = () => {
     name = nameField.value.trim() || 'Untitled.md'

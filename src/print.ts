@@ -5,6 +5,10 @@ import { isStretched, lineBreaks, typesetLines } from './measure'
 import { renderLine, escapeHTML } from './render'
 import type { Unit } from './units'
 
+/** The hyphen has the style of the word it belongs to. */
+const hyphen = (u: Unit, at: number) =>
+  `<span class="hyphen ${u.info!.inline.marks.filter(m => m.from < at && m.to >= at).map(m => m.cls).join(' ')}"></span>`
+
 export function renderPages(l: Layout): string {
   const m = getMetrics()
   const pages: string[][] = [[]]
@@ -16,7 +20,7 @@ export function renderPages(l: Layout): string {
     const rule = u.kind === 'hr' ? ' rule' : ''
     const text = !u.info || !isStretched(u) ? renderLine(u, from, to)
       : typesetLines(u).filter(l => l.from >= from && l.to <= to)
-        .map(l => `<span style="word-spacing:${l.spacing}px">${renderLine(u, l.from, l.to)}</span>`).join('<br>')
+        .map(l => `<span style="word-spacing:${l.spacing}px">${renderLine(u, l.from, l.to)}${l.hyphen ? hyphen(u, l.to) : ''}</span>`).join('<br>')
     const pinned = u.info && isStretched(u) ? ' pinned' : ''
     return `<div class="${u.cls}${top}${rule}${pinned}" style="padding-left:${u.indent}px;text-indent:${first ? u.first : 0}px">${bullet}${text || (u.kind === 'sep' || u.kind === 'tail' ? '' : '<br>')}</div>`
   }

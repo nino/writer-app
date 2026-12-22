@@ -92,7 +92,7 @@ let seen: Span = { from: 0, to: 0 }
 export const setSeen = (s: Span) => { seen = s }
 
 /** How much is measured at once before the rest is left to the background. */
-const AT_ONCE = 200
+const AT_ONCE = 130
 export const cost = (u: Unit) => u.box ? 8 + u.text.length / 300 : 1 + u.text.length / 400
 
 /** Calls `f` for the indices from `lo` to `hi`, nearest to `mid` first, until it returns false. */
@@ -243,7 +243,7 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
     const b = breaks[i], u = units[b.index]
     if (!b.line || !u.ready || u.info!.breaks) return
     split.push(u)
-    return (sum += 3 + u.text.length / 150) < AT_ONCE / 4
+    return (sum += 3 + u.text.length / 150) < AT_ONCE / 3
   })
   measureBreaks(split)
   let loose = 0
@@ -299,8 +299,6 @@ export function pageOf(l: Layout, pos: number): number {
   for (const p of l.breakPos) if (p <= pos) n++
   return n
 }
-/** Length of the text in pages, e.g. 3.4. */
-export const pagesWritten = (l: Layout) => l.breaks.length + Math.min(1, l.endY / metrics.contentH)
 
 // ---- drawing
 

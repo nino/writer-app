@@ -1,6 +1,6 @@
 import { EditorSelection, Prec, type SelectionRange } from '@codemirror/state'
 import { EditorView, keymap, type Command } from '@codemirror/view'
-import { toggle } from './format'
+import { BUTTONS } from './format'
 import { layoutField, place, unitAt, unitIndexAt } from './layout'
 import { lineBreaks } from './measure'
 
@@ -113,7 +113,5 @@ export const writingKeys = Prec.high(keymap.of([
   { key: 'ArrowDown', run: go(1, false), shift: go(1, true) },
   { key: 'PageUp', run: go(-1, false, true), shift: go(-1, true, true) },
   { key: 'PageDown', run: go(1, false, true), shift: go(1, true, true) },
-  { key: 'Mod-b', run: toggle('bold') },
-  { key: 'Mod-i', run: toggle('italic') },
-  { key: 'Mod-Shift-x', run: toggle('strike') },
+  ...BUTTONS.map(({ key, run }) => ({ key, run, preventDefault: true })),
 ]))

@@ -54,7 +54,7 @@ function tools(page: Page) {
 }
 
 /** Most tests use left-aligned, spaced paragraphs, which are simpler to check. Those on defaults say so. */
-const PLAIN: Partial<Settings> = { font: 'serif', paragraphs: 'gap', justify: false }
+const PLAIN: Partial<Settings> = { font: 'serif', paragraphs: 'gap', justify: false, hyphens: 'none' }
 
 async function runTest(name: string, text: string | null, fn: Test, opts: BrowserContextOptions = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, ...opts })
@@ -272,6 +272,101 @@ test('style buttons: every combination ends in valid markdown', 'x', async h => 
   }), cases)
   const wrong = cases.flatMap(([before, style, want], i) => out[i][0] === want && (before.includes('|') || out[i][1] !== out[i][2]) ? [] : [`${style} ${JSON.stringify(before)}: ${JSON.stringify(out[i])}, not ${JSON.stringify(want)}`])
   ok(!wrong.length, wrong.join('\n     '))
+})
+
+test('heading, quotation and code buttons', 'x', async h => {
+  const cases: [string, string, string, string?][] = [
+    ['on|e', 'h1', '# on|e'],
+    ['# on|e', 'h1', 'on|e'],
+    ['# on|e', 'h2', '## on|e'],
+    ['- [x] on|e', 'h3', '### on|e'],
+    ['> on|e', 'h2', '> ## on|e'],
+    ['one\n|===\n\ntwo', 'h1', 'one\n|===\n\ntwo'],
+    ['on|e\n===\n\ntwo', 'h1', 'on|e\n\ntwo'],
+    ['on|e\n===\n\ntwo', 'h2', '## on|e\n\ntwo'],
+    ['o[ne\n\ntw]o', 'h2', '## o[ne\n\n## tw]o'],
+    ['a\nb|\n\nc', 'quote', '> a\n> b|\n\nc'],
+    ['> a\n> b|\n\nc', 'quote', 'a\nb|\n\nc'],
+    ['a[a\n\nb]b', 'quote', '> a[a\n>\n> b]b'],
+    ['> a[a\n>\n> b]b', 'quote', 'a[a\n\nb]b'],
+    ['a\nb|\n\nc', 'codeblock', '```\na\nb|\n```\n\nc'],
+    ['```js\na\n\nb|\n```\n\nc', 'codeblock', 'a\n\nb|\n\nc'],
+    ['> a|b', 'codeblock', '> ```\n> a|b\n> ```'],
+    ['> ```\n> a|b\n> ```', 'codeblock', '> a|b'],
+    ['a\n\n```\nx|\n\ny\n```\n\nb', 'quote', 'a\n\n> ```\n> x|\n>\n> y\n> ```\n\nb'],
+    ['    a|b', 'codeblock', 'a|b'],
+    ['one [two] three', 'code', 'one `[two]` three'],
+    ['one `[two]` three', 'code', 'one [two] three'],
+    ['one [**two** and *three*] four', 'code', 'one `[two and three]` four'],
+    ['one **[two]** three', 'code', 'one **`[two]`** three'],
+    ['one `tw|o` three', 'code', 'one tw|o three'],
+    ['|', 'codeblock', '```\n|\n```'],
+    ['```\n|\n```', 'codeblock', '|'],
+  ]
+  const out = await h.page.evaluate(cases => cases.map(([before, id]) => {
+    const v = foolscap.view, bar = before.includes('|')
+    const a = before.indexOf(bar ? '|' : before.includes('[x]') ? '|' : '['), b = bar ? a : before.lastIndexOf(']') - 1
+    const text = bar ? before.replace('|', '') : before.slice(0, a) + before.slice(a + 1, b + 1) + before.slice(b + 2)
+    v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } }); v.dispatch({ selection: { anchor: a, head: b } })
+    document.getElementById(id)!.click()
+    const s = v.state.selection.main, t = v.state.doc.toString()
+    return s.empty ? t.slice(0, s.from) + '|' + t.slice(s.from) : t.slice(0, s.from) + '[' + t.slice(s.from, s.to) + ']' + t.slice(s.to)
+  }), cases)
+  const wrong = cases.flatMap(([before, id, want], i) => out[i] === want ? [] : [`${id} ${JSON.stringify(before)}: ${JSON.stringify(out[i])}, not ${JSON.stringify(want)}`])
+  ok(!wrong.length, wrong.join('\n     '))
+})
+
+test('long words are hyphenated in justified text', ('Nevertheless, *extraordinarily* complicated circumstances, undoubtedly characteristic of internationally **representative** organisations, notwithstanding `incomprehensibilities`. ').repeat(60), async h => {
+  await setUp(h, { justify: true, hyphens: 'en-gb' }); await h.page.evaluate(() => foolscap.settle())
+  await h.put(1)
+  const r = await h.page.evaluate(() => {
+    const l = foolscap.view.state.field(foolscap.layoutField), u = l.units[0], { breaks, hyphens } = u.info!
+    const el = document.querySelector('.cm-line.u-p')!, right = el.getBoundingClientRect().right
+    const ends = [...el.querySelectorAll('.hyphen')].map(e => { const r = document.createRange(); r.selectNode(e); return Math.max(...[...e.getClientRects()].map(r => r.right)) - right })
+    return { breaks: breaks!, hyphens: hyphens!, ends, pages: l.breakPos, text: u.text }
+  })
+  ok(r.hyphens.length > 5, 'hyphens: ' + r.hyphens.length)
+  ok(r.hyphens.every(p => /\p{L}{2}$/u.test(r.text.slice(0, p)) && /^\p{L}{3}/u.test(r.text.slice(p))), 'inside words')
+  const code = [...r.text.matchAll(/`[^`]*`/g)].map(m => [m.index, m.index + m[0].length])
+  ok(r.hyphens.every(p => !code.some(([a, b]) => p > a && p < b)), 'not in code')
+  ok(r.ends.length > 5 && r.ends.every(x => Math.abs(x) < 0.6), 'hyphens end at the margin: ' + r.ends)
+  eq(await h.text(), r.text, 'the text has no hyphens added')
+  // Paper shows the same ones.
+  await h.page.evaluate(() => dispatchEvent(new Event('beforeprint')))
+  eq(await h.page.locator('#paper-out .hyphen').count(), r.hyphens.length, 'printed')
+  await setUp(h, { hyphens: 'none' }); await h.page.evaluate(() => foolscap.settle())
+  eq(await h.page.evaluate(() => foolscap.view.state.field(foolscap.layoutField).units[0].info!.hyphens), [], 'off')
+})
+
+test('the page setup window moves, and stays open while writing', LONG, async h => {
+  const box = () => h.page.locator('#panel').boundingBox().then(b => b!)
+  await h.page.locator('#setup').click()
+  const a = await box()
+  await h.page.mouse.move(a.x + 80, a.y + 14); await h.page.mouse.down(); await h.page.mouse.move(a.x + 180, a.y + 114, { steps: 4 }); await h.page.mouse.up()
+  const b = await box(); eq([Math.round(b.x - a.x), Math.round(b.y - a.y)], [100, 100])
+  await h.page.mouse.move(b.x + 80, b.y + 14); await h.page.mouse.down(); await h.page.mouse.move(-900, -900); await h.page.mouse.up()
+  const c = await box(); ok(c.x + c.width >= 60 && c.y >= 0, 'still within reach')
+  await h.put(3); ok(await h.page.locator('#panel').isVisible(), 'still open')
+  // Pressing its button does not change its size.
+  await h.page.locator('#setup').click(); await h.page.locator('#setup').click()
+  const close = h.page.locator('#close-setup'), size = async () => { const b = (await close.boundingBox())!; return [b.width, b.height] }
+  await h.page.evaluate(() => { document.getElementById('panel')!.style.left = '300px' })
+  const normal = await size(); await close.hover(); await h.page.mouse.down(); eq(await size(), normal, 'close button while pressed'); await h.page.mouse.up()
+  ok(!await h.page.locator('#panel').isVisible(), 'closed')
+})
+
+test('the list of a menu matches the rest, and the interface cannot be selected', LONG, async h => {
+  await h.page.locator('#setup').click(); await h.page.locator('#paper').click()
+  const letter = h.page.locator('#paper option[value=letter]')
+  ok((await letter.boundingBox())!.height < 24, 'drawn by the page')
+  const lit = () => h.page.evaluate(() => [...document.querySelectorAll('#paper option')].filter(o => getComputedStyle(o).backgroundColor === 'rgb(0, 0, 128)').map(o => (o as HTMLOptionElement).value))
+  eq(await lit(), ['a4']); await letter.hover(); eq(await lit(), ['letter'])
+  await h.page.keyboard.press('ArrowDown'); eq(await lit(), ['legal'])
+  await letter.click()
+  eq(await h.page.locator('#paper').inputValue(), 'letter')
+  eq(await h.page.evaluate(() => JSON.parse(localStorage['foolscap.settings']).paper), 'letter')
+  const selectable = await h.page.evaluate(() => [...document.querySelectorAll('#app *')].filter(e => !e.closest('.cm-content, input') && [...e.childNodes].some(n => n.nodeType === 3 && n.nodeValue!.trim()) && getComputedStyle(e).userSelect !== 'none').map(e => e.outerHTML.slice(0, 80)))
+  eq(selectable, [])
 })
 
 test('a style chosen before typing applies to what is typed', '', async h => {
