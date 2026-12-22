@@ -9,7 +9,14 @@ const executablePath = createRequire(import.meta.url)('electron')
 const eq = (a, b, what = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what} got ${JSON.stringify(a)} want ${JSON.stringify(b)}`) }
 const until = async (f, what) => { for (let i = 0; i < 80; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 50)) } throw new Error('timed out: ' + what) }
 
+// Node exits quietly when a test waits for something that can no longer happen, so report those.
+const unfinished = new Set()
+process.on('exit', () => {
+  for (const name of unfinished) { console.log(`FAIL ${name}\n     did not finish`); process.exitCode = 1 }
+})
+
 async function test(name, fn) {
+  unfinished.add(name)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foolscap-'))
   const file = path.join(dir, 'note.md')
   const apps = []
@@ -25,6 +32,7 @@ async function test(name, fn) {
   }
   try { await fn({ dir, file, launch }); console.log('ok   ' + name) }
   catch (e) { process.exitCode = 1; console.log(`FAIL ${name}\n     ${e.message.slice(0, 800)}`) }
+  unfinished.delete(name)
   for (const a of apps) try { a.process().kill('SIGKILL') } catch { /* gone */ }
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
 }
@@ -79,9 +87,9 @@ await Promise.all([
     const one = await launch()
     await toEnd(one.page); await one.page.keyboard.type(' unsaved words')
     await new Promise(r => setTimeout(r, 6500)) // Chromium writes local storage to disk every few seconds
-    const gone = one.app.waitForEvent('close')
+    const { pid } = one.app.process()
     one.app.process().kill('SIGKILL')
-    await gone
+    await until(() => { try { process.kill(pid, 0); return false } catch { return true } }, 'process gone')
     const two = await launch()
     eq((await text(two.page)).includes(' unsaved words'), true)
   }),
