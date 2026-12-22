@@ -14,6 +14,7 @@ import { sourceBox } from './sourcebox'
 import { writingKeys } from './keys'
 import { renderPages } from './print'
 import * as files from './files'
+import type { Command } from '../electron/bridge'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -346,7 +347,7 @@ function setUpDesktop() {
   const d = files.desktop!
   document.body.classList.add('desktop')
   const inField = () => document.activeElement instanceof HTMLInputElement
-  const commands: Record<string, () => void> = {
+  const commands: Record<Command, () => void> = {
     save: saveCommand, saveAs, pdf: exportPDF, close: closeWindow,
     print: () => $('print').click(),
     setup: () => $('setup').click(),
@@ -354,7 +355,7 @@ function setUpDesktop() {
     undo: () => { inField() ? document.execCommand('undo') : undo(view) },
     redo: () => { inField() ? document.execCommand('redo') : redo(view) },
   }
-  d.onCommand(c => commands[c]?.())
+  d.onCommand(c => commands[c]())
 }
 
 function setUpControls() {
@@ -454,7 +455,7 @@ async function start() {
   setUpControls()
   if (desktop) setUpDesktop()
   showSaved()
-  if (import.meta.env.DEV || desktop) (window as any).foolscap = { view, layoutField }
+  if (import.meta.env.DEV || desktop) window.foolscap = { view, layoutField }
   if (problem) notice(problem, [['OK', () => {}]])
   if (late) conflict()
   else if (diskReady && dirty) save()

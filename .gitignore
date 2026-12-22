@@ -2,3 +2,4 @@ node_modules
 dist
 test/shots
 release
+dist-electron

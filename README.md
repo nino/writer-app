@@ -5,12 +5,12 @@ A desktop app for writing markdown on real pages. You see A4 sheets (or another 
 ## Running it
 
 ```bash
-npm install
-npm run app      # build and start the desktop app
-npm run dist     # package it for the system you are on, into release/
+pnpm install
+pnpm app      # build and start the desktop app
+pnpm dist     # package it for the system you are on, into release/
 ```
 
-`npm run dev` serves the same editor in a browser. For live reloading in the desktop shell, start it with `FOOLSCAP_DEV=http://localhost:5173 npx electron .` next to the dev server.
+`pnpm dev` serves the same editor in a browser. For live reloading in the desktop shell, run `pnpm bundle` once and start it with `FOOLSCAP_DEV=http://localhost:5173 pnpm electron .` next to the dev server.
 
 The packaged app registers for `.md` and `.markdown` files. Builds are not signed.
 
@@ -40,19 +40,19 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/sourcebox.ts` | The floating source editor |
 | `src/print.ts` | Printed pages and PDF, from the same layout |
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
-| `electron/` | Windows, menus, dialogs, file access |
+| `electron/` | Windows, menus, dialogs, file access. `bridge.ts` has the types both sides share |
 
 It uses Electron because page breaks depend on the browser engine's text layout. Bundling Chromium and the fonts gives the same breaks on every machine.
 
 ## Tests
 
 ```bash
-npm test         # page breaking
-npm run e2e      # the editor, in Chromium
-npm run e2e:app  # the desktop app
+pnpm test         # page breaking
+pnpm e2e      # the editor, in Chromium
+pnpm e2e:app  # the desktop app
 ```
 
-The last two need Playwright. It is not a dependency yet: `npm i -D playwright && npx playwright install chromium`.
+The last two run TypeScript directly, which needs Node 22.18 or later. The editor tests use Playwright’s Chromium: `pnpm playwright install chromium`.
 
 ## Known limits
 

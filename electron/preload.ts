@@ -1,0 +1,23 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type { Calls, Command, Desktop } from './bridge'
+
+const call = <K extends keyof Calls>(name: K) =>
+  ((...args: unknown[]) => ipcRenderer.invoke(name, ...args)) as unknown as Calls[K]
+
+const desktop: Desktop = {
+  start: call('start'),
+  read: call('read'),
+  mtime: call('mtime'),
+  write: call('write'),
+  saveAs: call('saveAs'),
+  open: call('open'),
+  newWindow: call('newWindow'),
+  title: call('title'),
+  confirmClose: call('confirmClose'),
+  close: call('close'),
+  stay: call('stay'),
+  pdf: call('pdf'),
+  openDropped: file => ipcRenderer.invoke('openDropped', webUtils.getPathForFile(file)),
+  onCommand: f => { ipcRenderer.on('command', (_e, name: Command) => f(name)) },
+}
+contextBridge.exposeInMainWorld('desktop', desktop)

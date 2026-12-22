@@ -2,16 +2,22 @@
   "name": "foolscap",
   "private": true,
   "version": "0.1.0",
+  "description": "Write markdown on real pages",
+  "author": "Foolscap",
   "type": "module",
+  "main": "dist-electron/main.cjs",
+  "packageManager": "pnpm@10.28.0",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
+    "build": "pnpm typecheck && pnpm bundle",
+    "bundle": "vite build && vite build -c vite.electron.config.ts",
     "preview": "vite preview",
+    "app": "pnpm bundle && electron .",
+    "dist": "pnpm build && electron-builder",
     "test": "vitest run",
-    "e2e": "node test/e2e.mjs",
-    "app": "vite build && electron .",
-    "e2e:app": "vite build && node test/app.mjs",
-    "dist": "npm run build && electron-builder"
+    "e2e": "node test/e2e.ts",
+    "e2e:app": "pnpm bundle && node test/app.ts"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -24,23 +30,22 @@
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@lezer/common": "^1.5.7",
     "@lezer/markdown": "^1.8.3",
+    "@types/node": "^22.20.8",
     "dompurify": "^3.5.2",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "playwright": "1.63.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vite-plugin-singlefile": "^2.3.4",
     "vitest": "^5.1.2"
   },
-  "main": "electron/main.cjs",
-  "description": "Write markdown on real pages",
-  "author": "Foolscap",
   "build": {
     "appId": "app.foolscap",
     "productName": "Foolscap",
     "files": [
-      "dist/**",
-      "electron/**"
+      "dist/index.html",
+      "dist-electron/**"
     ],
     "directories": {
       "output": "release"

@@ -1,20 +1,22 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeTheme } = require('electron')
-const fs = require('fs/promises')
-const path = require('path')
-const { pathToFileURL } = require('url')
+import { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeTheme, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import fs from 'fs/promises'
+import path from 'path'
+import { pathToFileURL } from 'url'
+import type { Calls, Command } from './bridge'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
 const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
 
 /** Per window: the file it holds, the files it may touch, and whether it may close. */
-const windows = new Map()
+interface State { file: string | null; allowed: Set<string>; mayClose: boolean; draft: string; first: boolean }
+const windows = new Map<BrowserWindow, State>()
 let quitting = false
 let nextId = 1
 
-const real = p => fs.realpath(p).catch(() => path.resolve(p))
+const real = (p: string) => fs.realpath(p).catch(() => path.resolve(p))
 
-async function openWindow({ file = null, draft = null } = {}) {
+async function openWindow({ file = null, draft = null }: { file?: string | null; draft?: string | null } = {}) {
   if (file) {
     file = path.resolve(file)
     const target = await real(file)
@@ -32,7 +34,7 @@ async function openWindow({ file = null, draft = null } = {}) {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#191b1a' : '#cfd2cc',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
   })
-  const state = {
+  const state: State = {
     file, allowed: new Set(file ? [file] : []), mayClose: false,
     // The first untitled window continues the last draft; later ones start their own.
     draft: draft ?? (first || file ? 'main' : `${Date.now()}-${nextId++}`), first,
@@ -55,21 +57,23 @@ async function openWindow({ file = null, draft = null } = {}) {
   return win
 }
 
-const winOf = e => BrowserWindow.fromWebContents(e.sender)
-const stateOf = e => windows.get(winOf(e))
-function check(e, file) {
-  if (!stateOf(e)?.allowed.has(file)) throw new Error('This window has no access to that file.')
+type Event = IpcMainInvokeEvent
+const winOf = (e: Event) => BrowserWindow.fromWebContents(e.sender)!
+const stateOf = (e: Event) => windows.get(winOf(e))!
+function check(e: Event, file: string) {
+  if (!stateOf(e).allowed.has(file)) throw new Error('This window has no access to that file.')
 }
-function setFile(win, file) {
-  const s = windows.get(win)
+function setFile(win: BrowserWindow, file: string) {
+  const s = windows.get(win)!
   s.file = file
   s.allowed.add(file)
   win.setRepresentedFilename(file)
   app.addRecentDocument(file)
 }
 
-const handlers = {
-  start: e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first } },
+/** One handler for every call in the bridge; a missing or mistyped one does not compile. */
+const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) => ReturnType<Calls[K]> } = {
+  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first } },
   read: async (e, file) => {
     check(e, file)
     const text = await fs.readFile(file, 'utf8')
@@ -93,9 +97,8 @@ const handlers = {
     const r = await dialog.showOpenDialog(winOf(e), { filters: FILTERS, properties: ['openFile', 'multiSelections'] })
     for (const f of r.filePaths) await openWindow({ file: f })
   },
-  openDropped: (_e, file) => { if (/\.(md|markdown|txt)$/i.test(file)) return openWindow({ file }) },
-  newWindow: (_e, draft) => { openWindow({ draft: draft ? String(draft) : null }) },
-  title: (e, name, edited) => {
+  newWindow: async (_e, draft) => { await openWindow({ draft: draft ? String(draft) : null }) },
+  title: async (e, name, edited) => {
     const win = winOf(e)
     win.setTitle(edited && !isMac ? `${name} (edited)` : name)
     win.setDocumentEdited(!!edited)
@@ -105,14 +108,14 @@ const handlers = {
       type: 'warning', message: `Do you want to save “${name}”?`, detail: 'It isn’t in a file yet. If you don’t save it, the text is lost.',
       buttons: ['Save…', 'Cancel', 'Don’t save'], defaultId: 0, cancelId: 1,
     })
-    return ['save', 'cancel', 'discard'][r.response]
+    return (['save', 'cancel', 'discard'] as const)[r.response]
   },
-  close: e => {
+  close: async e => {
     stateOf(e).mayClose = true
     winOf(e).close()
     if (quitting) setImmediate(() => app.quit())
   },
-  stay: () => { quitting = false },
+  stay: async () => { quitting = false },
   pdf: async (e, name) => {
     const win = winOf(e), s = stateOf(e)
     const folder = s.file ? path.dirname(s.file) : app.getPath('documents')
@@ -125,23 +128,26 @@ const handlers = {
     return r.filePath
   },
 }
-for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f)
+for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f as (e: Event, ...args: unknown[]) => unknown)
+ipcMain.handle('openDropped', async (_e, file: string) => { if (/\.(md|markdown|txt)$/i.test(file)) await openWindow({ file }) })
 
 function buildMenu() {
-  const send = command => (_i, win) => win?.webContents.send('command', command)
-  const item = (label, accelerator, command) => ({ label, accelerator, click: send(command) })
+  const item = (label: string, accelerator: string, command: Command): MenuItemConstructorOptions => ({
+    label, accelerator,
+    click: (_i, win) => (win as BrowserWindow | undefined)?.webContents.send('command', command),
+  })
   const openAny = async () => {
     const r = await dialog.showOpenDialog({ filters: FILTERS, properties: ['openFile', 'multiSelections'] })
     for (const f of r.filePaths) openWindow({ file: f })
   }
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(isMac ? [{ role: 'appMenu' }] : []),
+  const menu: MenuItemConstructorOptions[] = [
+    ...(isMac ? [{ role: 'appMenu' as const }] : []),
     {
       label: 'File',
       submenu: [
         { label: 'New', accelerator: 'CmdOrCtrl+N', click: () => openWindow() },
         { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: openAny },
-        ...(isMac ? [{ role: 'recentDocuments', submenu: [{ role: 'clearRecentDocuments' }] }] : []),
+        ...(isMac ? [{ role: 'recentDocuments' as const, submenu: [{ role: 'clearRecentDocuments' as const }] }] : []),
         { type: 'separator' },
         item('Save', 'CmdOrCtrl+S', 'save'),
         item('Save As…', 'CmdOrCtrl+Shift+S', 'saveAs'),
@@ -164,16 +170,17 @@ function buildMenu() {
         item('Find…', 'CmdOrCtrl+F', 'find'),
       ],
     },
-    { label: 'View', submenu: [{ role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'reload' }, { role: 'toggleDevTools' }])] },
+    { label: 'View', submenu: [{ role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
     { role: 'windowMenu' },
-  ]))
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
 }
 
 // ---- opening files from the system
 
-const fromArgs = (argv, cwd) => argv.slice(app.isPackaged ? 1 : 2)
+const fromArgs = (argv: string[], cwd: string) => argv.slice(app.isPackaged ? 1 : 2)
   .filter(a => /\.(md|markdown|txt)$/i.test(a)).map(a => path.resolve(cwd, a))
-const waiting = []
+const waiting: string[] = []
 let ready = false
 
 app.on('open-file', (e, file) => { // macOS: Finder, the Dock and Open Recent

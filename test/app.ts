@@ -1,44 +1,48 @@
-// Drives the built desktop app. Usage: npm run e2e:app  (on Linux without a display: xvfb-run -a npm run e2e:app)
-import { createRequire } from 'module'
+// Drives the built desktop app. Usage: pnpm e2e:app  (on Linux without a display: xvfb-run -a pnpm e2e:app)
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-let pw
-try { pw = await import('playwright') } catch { pw = createRequire('/')('playwright') }
-const executablePath = createRequire(import.meta.url)('electron')
-const eq = (a, b, what = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what} got ${JSON.stringify(a)} want ${JSON.stringify(b)}`) }
-const until = async (f, what) => { for (let i = 0; i < 80; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 50)) } throw new Error('timed out: ' + what) }
+import type { Dialog, MenuItem } from 'electron'
+import { _electron, type ElectronApplication, type Page } from 'playwright'
+
+// Outside Electron, the package exports the path of its executable.
+const executablePath = (await import('electron')).default as unknown as string
+const eq = (a: unknown, b: unknown, what = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what} got ${JSON.stringify(a)} want ${JSON.stringify(b)}`) }
+const until = async (f: () => boolean | Promise<boolean>, what: string) => { for (let i = 0; i < 80; i++) { if (await f()) return; await new Promise(r => setTimeout(r, 50)) } throw new Error('timed out: ' + what) }
 
 // Node exits quietly when a test waits for something that can no longer happen, so report those.
-const unfinished = new Set()
+const unfinished = new Set<string>()
 process.on('exit', () => {
   for (const name of unfinished) { console.log(`FAIL ${name}\n     did not finish`); process.exitCode = 1 }
 })
 
-async function test(name, fn) {
+interface Tools { dir: string; file: string; launch(...args: string[]): Promise<{ app: ElectronApplication; page: Page; menu(label: string): Promise<void> }> }
+async function test(name: string, fn: (t: Tools) => Promise<void>) {
   unfinished.add(name)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foolscap-'))
   const file = path.join(dir, 'note.md')
-  const apps = []
-  const launch = async (...args) => {
-    const app = await pw._electron.launch({ executablePath, args: ['.', '--no-sandbox', ...args], env: { ...process.env, FOOLSCAP_PROFILE: path.join(dir, 'profile') } })
+  const apps: ElectronApplication[] = []
+  const launch: Tools['launch'] = async (...args) => {
+    const app = await _electron.launch({ executablePath, args: ['.', '--no-sandbox', ...args], env: { ...process.env as Record<string, string>, FOOLSCAP_PROFILE: path.join(dir, 'profile') } })
     apps.push(app)
     const page = await app.firstWindow()
     await page.waitForFunction(() => window.foolscap)
     return { app, page, menu: label => app.evaluate(({ Menu, BrowserWindow }, l) => {
-      const find = items => { for (const i of items) { if (i.label === l) return i; const s = i.submenu && find(i.submenu.items); if (s) return s } }
-      find(Menu.getApplicationMenu().items).click(undefined, BrowserWindow.getAllWindows()[0])
+      const find = (items: MenuItem[]): MenuItem | undefined => { for (const i of items) { if (i.label === l) return i; const s = i.submenu && find(i.submenu.items); if (s) return s } }
+      find(Menu.getApplicationMenu()!.items)!.click(undefined, BrowserWindow.getAllWindows()[0])
     }, label) }
   }
   try { await fn({ dir, file, launch }); console.log('ok   ' + name) }
-  catch (e) { process.exitCode = 1; console.log(`FAIL ${name}\n     ${e.message.slice(0, 800)}`) }
+  catch (e) { process.exitCode = 1; console.log(`FAIL ${name}\n     ${(e as Error).message.slice(0, 800)}`) }
   unfinished.delete(name)
   for (const a of apps) try { a.process().kill('SIGKILL') } catch { /* gone */ }
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+  // Helper processes outlive the killed app for a moment and still write to the profile.
+  await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(e => console.log(`     left ${dir} behind: ${e.message}`))
 }
-const text = p => p.evaluate(() => foolscap.view.state.doc.toString())
-const toEnd = p => p.evaluate(() => { const v = foolscap.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }) })
-const answer = (app, method, value) => app.evaluate(({ dialog }, [m, v]) => { dialog[m] = async () => v }, [method, value])
+const text = (p: Page) => p.evaluate(() => foolscap.view.state.doc.toString())
+const toEnd = (p: Page) => p.evaluate(() => { const v = foolscap.view; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.length } }) })
+const answer = (app: ElectronApplication, method: keyof Dialog, value: unknown) =>
+  app.evaluate(({ dialog }, { method, value }) => { Object.assign(dialog, { [method]: async () => value }) }, { method, value })
 
 await Promise.all([
   test('opens a file, autosaves, keeps Windows line endings, picks up outside edits', async ({ file, launch }) => {
@@ -89,7 +93,7 @@ await Promise.all([
     await new Promise(r => setTimeout(r, 6500)) // Chromium writes local storage to disk every few seconds
     const { pid } = one.app.process()
     one.app.process().kill('SIGKILL')
-    await until(() => { try { process.kill(pid, 0); return false } catch { return true } }, 'process gone')
+    await until(() => { try { process.kill(pid!, 0); return false } catch { return true } }, 'process gone')
     const two = await launch()
     eq((await text(two.page)).includes(' unsaved words'), true)
   }),
@@ -98,13 +102,13 @@ await Promise.all([
     fs.writeFileSync(file, 'one\n\n![alt](pic.svg)\n\n\\newpage\n\ntwo')
     const { app, page, menu } = await launch(file)
     await page.locator('.box img').waitFor()
-    eq(await page.locator('.box img').evaluate(i => [i.naturalWidth, i.getBoundingClientRect().height]), [80, 40])
+    eq(await page.locator('.box img').evaluate((i: HTMLImageElement) => [i.naturalWidth, i.getBoundingClientRect().height]), [80, 40])
     const pdf = path.join(dir, 'out.pdf')
     await answer(app, 'showSaveDialog', { canceled: false, filePath: pdf })
     await menu('Export as PDF…')
     await until(() => fs.existsSync(pdf) && fs.statSync(pdf).size > 1000, 'pdf')
     const s = fs.readFileSync(pdf, 'latin1')
     eq((s.match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length, 2, 'pages')
-    eq(await page.evaluate(() => desktop.read('/etc/hostname').then(() => 'read', () => 'refused')), 'refused')
+    eq(await page.evaluate(() => desktop!.read('/etc/hostname').then(() => 'read', () => 'refused')), 'refused')
   }),
 ])

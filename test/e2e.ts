@@ -1,47 +1,41 @@
-// Drives the app in Chromium. Usage: npm run e2e  (starts its own dev server)
-import { createRequire } from 'module'
+// Drives the app in Chromium. Usage: pnpm e2e  (starts its own dev server)
 import { availableParallelism } from 'os'
+import { chromium, type BrowserContextOptions, type Page } from 'playwright'
 import { createServer } from 'vite'
-let pw
-try { pw = await import('playwright') } catch { pw = createRequire('/')('playwright') }
+import type { Settings } from '../src/settings'
+
 const server = await createServer({ server: { port: 5198 }, logLevel: 'error' })
 await server.listen()
-const browser = await pw.chromium.launch()
+const browser = await chromium.launch()
 let failed = 0
 const only = process.argv[2]
 
 // Tests are queued and run a few at a time, each in its own browser context.
-const queue = []
-function test(name, text, fn, opts = {}) {
+const queue: { name: string; alone?: boolean; run(): Promise<void> }[] = []
+type Test = (h: ReturnType<typeof tools>) => Promise<void>
+function test(name: string, text: string | null, fn: Test, opts: { alone?: boolean; context?: BrowserContextOptions } = {}) {
   if (!only || name.includes(only)) queue.push({ name, alone: opts.alone, run: () => runTest(name, text, fn, opts.context) })
 }
-async function runTest(name, text, fn, opts = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, ...opts })
-  const page = await ctx.newPage()
-  const errors = []
-  page.on('pageerror', e => errors.push(e.message))
-  page.on('console', m => { if (m.type() === 'error' && !/ERR_|Failed to load/.test(m.text())) errors.push(m.text()) })
-  if (text !== null) await page.addInitScript(t => { if (!localStorage['foolscap.draft']) localStorage['foolscap.draft'] = JSON.stringify({ name: 't.md', text: t, dirty: false, mtime: 0 }) }, text)
-  await page.goto('http://localhost:5198/')
-  await page.waitForFunction(() => window.foolscap)
+/** Shorthands for driving one page. */
+function tools(page: Page) {
   const h = {
     page,
-    put: (pos, head = pos) => page.evaluate(([a, b]) => { const v = foolscap.view; v.focus(); v.dispatch({ selection: { anchor: a, head: b }, scrollIntoView: true }) }, [pos, head]).then(() => h.tick()),
-    at: s => page.evaluate(s => foolscap.view.state.doc.toString().indexOf(s), s),
+    put: (pos: number, head = pos): Promise<unknown> => page.evaluate(([a, b]) => { const v = foolscap.view; v.focus(); v.dispatch({ selection: { anchor: a, head: b }, scrollIntoView: true }) }, [pos, head]).then(() => h.tick()),
+    at: (s: string) => page.evaluate(s => foolscap.view.state.doc.toString().indexOf(s), s),
     text: () => page.evaluate(() => foolscap.view.state.doc.toString()),
     head: () => page.evaluate(() => foolscap.view.state.selection.main.head),
     layout: () => page.evaluate(() => { const l = foolscap.view.state.field(foolscap.layoutField); return { breakPos: l.breakPos, endY: l.endY, units: l.units.map(u => ({ kind: u.kind, n: u.n, h: u.h, from: u.from, to: u.to })) } }),
     tick: () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 20))))),
     // The typeset lines of the visible text, with control characters removed.
     lines: () => page.evaluate(() => {
-      const out = new Map()
+      const out = new Map<number, string>()
       const top0 = foolscap.view.contentDOM.getBoundingClientRect().top
       const w = document.createTreeWalker(foolscap.view.contentDOM, NodeFilter.SHOW_TEXT)
       const r = document.createRange()
       while (w.nextNode()) {
-        const n = w.currentNode
-        if (n.parentElement.closest('.control,.gap,.filler,.box,.bullet')) continue
-        const line = n.parentElement.closest('.cm-line'); if (!line) continue
+        const n = w.currentNode as Text
+        if (n.parentElement!.closest('.control,.gap,.filler,.box,.bullet')) continue
+        const line = n.parentElement!.closest('.cm-line'); if (!line) continue
         const lt = line.getBoundingClientRect().top - top0
         const lh = parseFloat(getComputedStyle(line).lineHeight), pad = parseFloat(getComputedStyle(line).paddingTop)
         for (let i = 0; i < n.length; i++) {
@@ -55,19 +49,32 @@ async function runTest(name, text, fn, opts = {}) {
     }),
     count: () => page.locator('#count').innerText(),
   }
+  return h
+}
+
+async function runTest(name: string, text: string | null, fn: Test, opts: BrowserContextOptions = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, ...opts })
+  const page = await ctx.newPage()
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('console', m => { if (m.type() === 'error' && !/ERR_|Failed to load/.test(m.text())) errors.push(m.text()) })
+  if (text !== null) await page.addInitScript(t => { if (!localStorage['foolscap.draft']) localStorage['foolscap.draft'] = JSON.stringify({ name: 't.md', text: t, dirty: false, mtime: 0 }) }, text)
+  await page.goto('http://localhost:5198/')
+  await page.waitForFunction(() => window.foolscap)
+  const h = tools(page)
   try { await fn(h); if (errors.length) throw new Error('page errors: ' + errors.join(' | ')); console.log('ok   ' + name) }
-  catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + String(e.message).slice(0, 1500)); await page.screenshot({ path: `test/shots/fail-${name.replace(/\W+/g, '-')}.png` }) }
+  catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + (e as Error).message.slice(0, 1500)); await page.screenshot({ path: `test/shots/fail-${name.replace(/\W+/g, '-')}.png` }) }
   await ctx.close()
 }
-const eq = (a, b, what = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}\n  got  ${JSON.stringify(a)}\n  want ${JSON.stringify(b)}`) }
-const ok = (v, what) => { if (!v) throw new Error(what) }
+const eq = (a: unknown, b: unknown, what = '') => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}\n  got  ${JSON.stringify(a)}\n  want ${JSON.stringify(b)}`) }
+function ok(v: unknown, what: string): asserts v { if (!v) throw new Error(what) }
 
 const S = 'The quick *brown fox jumps over* the lazy dog, and **then it stops** to `look around`; a [link](https://example.com/a/rather/long/address) follows, naturally. '
 const LONG = Array.from({ length: 60 }, (_, i) => (i % 9 === 0 ? `## Heading ${i}\n\n` : '') + `P${i} ` + S.repeat(1 + (i * 7) % 5).trim()).join('\n\n')
 
 for (const font of ['serif', 'sans', 'courier']) {
   test(`sheets are exactly one page apart (${font})`, LONG, async h => {
-    await h.page.evaluate(f => { const e = document.getElementById('font'); e.value = f; e.dispatchEvent(new Event('input', { bubbles: true })) }, font)
+    await h.page.evaluate(f => { const e = document.getElementById('font') as HTMLSelectElement; e.value = f; e.dispatchEvent(new Event('input', { bubbles: true })) }, font)
     await h.page.waitForTimeout(150)
     const l = await h.layout()
     ok(l.breakPos.length > 5, 'expected several pages')
@@ -90,7 +97,7 @@ test('typeset lines agree with the measured layout', LONG, async h => {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
       const l = v.state.field(foolscap.layoutField)
       for (const el of v.contentDOM.querySelectorAll('.cm-line')) {
-        const pos = v.posAtDOM(el), u = l.units.find(u => u.from === pos)
+        const pos = v.posAtDOM(el), u = l.units.find(u => u.from === pos)!
         let hgt = el.getBoundingClientRect().height
         el.querySelectorAll('.gap').forEach(g => hgt -= g.getBoundingClientRect().height)
         const want = u.type === 'lines' ? u.n * u.lh + parseFloat(getComputedStyle(el).paddingTop) : u.h
@@ -102,18 +109,18 @@ test('typeset lines agree with the measured layout', LONG, async h => {
   eq(bad, [])
 })
 
-const setUp = async (h, o) => { await h.page.evaluate(o => { for (const [k, v] of Object.entries(o)) { const e = document.getElementById(k); if (e.type === 'checkbox') e.checked = v; else e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })) } }, o); await h.page.waitForTimeout(200) }
+const setUp = async (h: ReturnType<typeof tools>, o: Partial<Settings>) => { await h.page.evaluate(o => { for (const [k, v] of Object.entries(o)) { const e = document.getElementById(k) as HTMLInputElement; if (e.type === 'checkbox') e.checked = !!v; else e.value = String(v); e.dispatchEvent(new Event('input', { bubbles: true })) } }, o); await h.page.waitForTimeout(200) }
 
 test('justified lines end at the margin, and words stay put when markers show', LONG, async h => {
   await setUp(h, { justify: true, paragraphs: 'indent' })
   const edges = () => h.page.evaluate(() => {
-    const v = foolscap.view, l = v.state.field(foolscap.layoutField), out = []
+    const v = foolscap.view, out: number[] = []
     const right = v.contentDOM.getBoundingClientRect().right - 94
     for (const el of v.contentDOM.querySelectorAll('.u-p')) {
-      const rows = new Map(), r = document.createRange(), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-      while (w.nextNode()) { if (w.currentNode.parentElement.closest('.gap')) continue
-        for (let i = 0; i < w.currentNode.length; i++) { if (/\s/.test(w.currentNode.data[i])) continue
-          r.setStart(w.currentNode, i); r.setEnd(w.currentNode, i + 1); const b = r.getBoundingClientRect(); const y = Math.round((b.top + b.height / 2) / 12); const k = rows.has(y) ? y : rows.has(y - 1) ? y - 1 : y
+      const rows = new Map<number, number>(), r = document.createRange(), w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+      while (w.nextNode()) { const n = w.currentNode as Text; if (n.parentElement!.closest('.gap')) continue
+        for (let i = 0; i < n.length; i++) { if (/\s/.test(n.data[i])) continue
+          r.setStart(n, i); r.setEnd(n, i + 1); const b = r.getBoundingClientRect(); const y = Math.round((b.top + b.height / 2) / 12); const k = rows.has(y) ? y : rows.has(y - 1) ? y - 1 : y
           rows.set(k, Math.max(rows.get(k) ?? -1e9, b.right)) } }
       const e = [...rows].sort((a, b) => a[0] - b[0]).map(x => x[1] - right)
       out.push(...e.slice(0, -1))
@@ -123,7 +130,7 @@ test('justified lines end at the margin, and words stay put when markers show', 
   await h.put(0)
   const e = await edges()
   ok(e.length > 15 && e.every(x => Math.abs(x) < 1), 'ragged: ' + e.filter(x => Math.abs(x) >= 1).slice(0, 5))
-  const word = () => h.page.evaluate(() => { const e = [...document.querySelectorAll('.t-strong')][1], r = document.createRange(), p = e.closest('.cm-line').firstChild; r.selectNodeContents(p.nodeType === 3 ? p : p.firstChild); return r.getBoundingClientRect().x })
+  const word = () => h.page.evaluate(() => { const e = [...document.querySelectorAll('.t-strong')][1], r = document.createRange(), p = e.closest('.cm-line')!.firstChild!; r.selectNodeContents(p.nodeType === 3 ? p : p.firstChild!); return r.getBoundingClientRect().x })
   const before = await word(), { breakPos } = await h.layout()
   const doc = await h.text()
   await h.put(doc.indexOf('then it', doc.indexOf('then it') + 1)); eq(await word(), before)
@@ -142,7 +149,7 @@ test('justified lines end at the margin, and words stay put when markers show', 
 
 test('first-line indent skips the opening paragraph and removes the gap', '# H\n\nfirst para\n\nsecond para\nsame para\n\n- list\n\nafter list\n\nlast', async h => {
   await setUp(h, { paragraphs: 'indent' })
-  const x = await h.page.evaluate(() => [...document.querySelectorAll('.u-p')].map(e => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n; do n = w.nextNode(); while (n.parentElement.closest('.bullet')); const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 1); return [n.data, Math.round(r.getBoundingClientRect().left - e.getBoundingClientRect().left)] }))
+  const x = await h.page.evaluate(() => [...document.querySelectorAll('.u-p')].map(e => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n: Text; do n = w.nextNode() as Text; while (n.parentElement!.closest('.bullet')); const r = document.createRange(); r.setStart(n, 0); r.setEnd(n, 1); return [n.data, Math.round(r.getBoundingClientRect().left - e.getBoundingClientRect().left)] }))
   eq(x, [['first para', 0], ['second para', 24], ['same para', 0], ['list', 27], ['after list', 0], ['last', 24]])
   eq((await h.layout()).units.filter(u => u.kind === 'sep').map(u => u.h), [12, 0, 12, 12, 0])
 })
@@ -168,7 +175,7 @@ test('revealing control characters moves no other line', LONG, async h => {
 })
 
 test('a revealed line may pass the margin, and wraps again after', S.repeat(4), async h => {
-  const width = () => h.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.cm-line')); return r.getBoundingClientRect().right - document.querySelector('.cm-line').getBoundingClientRect().right })
+  const width = () => h.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.cm-line')!); return r.getBoundingClientRect().right - document.querySelector('.cm-line')!.getBoundingClientRect().right })
   await h.put(1); ok(await width() < 1, 'text fits while nothing is revealed')
   await h.put(await h.at('link](') + 1); ok(await width() > 20, 'link line should be overfull')
   await h.put(1); ok(await width() < 1, 'back to normal')
@@ -214,7 +221,7 @@ test('arrow keys visit every line down and up', LONG, async h => {
   await h.put(0)
   const total = (await h.layout()).units.reduce((n, u) => n + (['p', 'h'].includes(u.kind) ? u.n : 0), 0)
   let last = -1, steps = 0
-  const seen = []
+  const seen: number[] = []
   for (; steps < total + 20; steps++) {
     const p = await h.head()
     if (p <= last) throw new Error(`stuck at ${p} after ${steps}`)
@@ -224,7 +231,7 @@ test('arrow keys visit every line down and up', LONG, async h => {
   }
   ok(Math.abs(steps - total) <= 2, `took ${steps} steps for ${total} lines`)
   let up = 0
-  const back = []
+  const back: number[] = []
   for (; up < total + 20 && (await h.head()) > 0; up++) { back.push(await h.head()); await h.page.keyboard.press('ArrowUp') }
   const doc = await h.text()
   const skipped = seen.filter(p => !back.some(q => Math.abs(p - q) < 4)).map(p => p + ':' + doc.slice(p, p + 12))
@@ -269,17 +276,17 @@ test('an HTML block opens in a box without moving the page', HTML, async h => {
   await k.type('Q'); ok(/And.*Q/.test(await h.text()), 'typing continues in the page')
 })
 
-for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['narrow', { width: 700, height: 600 }]]) {
+for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['narrow', { width: 700, height: 600 }]] as const) {
   test(`clicking a box does not scroll it away (${size})`, null, async h => {
-    const state = () => h.page.evaluate(() => { const b = document.querySelector('.source-box')?.getBoundingClientRect(); return { y: foolscap.view.scrollDOM.scrollTop, top: b?.top, bottom: b?.bottom, h: innerHeight } })
-    for (const [sel, spot] of [['A note in HTML', 'center'], ['A note in HTML', 'low'], ['Common use', 'center']]) {
-      await h.page.evaluate(([s, low]) => { const v = foolscap.view, a = v.state.doc.toString().indexOf(s); v.dispatch({ effects: v.constructor.scrollIntoView(a, low ? { y: 'end', yMargin: 90 } : { y: 'center' }) }) }, [sel, spot === 'low'])
+    const state = () => h.page.evaluate(() => { const b = document.querySelector('.source-box')?.getBoundingClientRect(); return { y: foolscap.view.scrollDOM.scrollTop, top: b?.top ?? NaN, bottom: b?.bottom ?? NaN, h: innerHeight } })
+    for (const [sel, spot] of [['A note in HTML', 'center'], ['A note in HTML', 'low'], ['Common use', 'center']] as const) {
+      await h.page.evaluate(([s, low]) => { const v = foolscap.view, a = v.state.doc.toString().indexOf(s); v.dispatch({ effects: (v.constructor as typeof import('@codemirror/view').EditorView).scrollIntoView(a, low ? { y: 'end', yMargin: 90 } : { y: 'center' }) }) }, [sel, spot === 'low'] as const)
       await h.page.waitForTimeout(100)
       const before = await state()
       await h.page.locator('.box', { hasText: sel }).click(); await h.page.waitForTimeout(150)
       const after = await state()
       ok(after.top >= 0 && after.bottom <= after.h, `${sel} ${spot}: box out of view ${JSON.stringify({ before, after })}`)
-      const [l, r] = await h.page.evaluate(() => { const b = document.querySelector('.source-box').getBoundingClientRect(), p = foolscap.view.contentDOM.getBoundingClientRect(), z = p.width / foolscap.view.contentDOM.offsetWidth; return [(b.left - p.left) / z, (p.right - b.right) / z].map(Math.round) })
+      const [l, r] = await h.page.evaluate(() => { const b = document.querySelector('.source-box')!.getBoundingClientRect(), p = foolscap.view.contentDOM.getBoundingClientRect(), z = p.width / foolscap.view.contentDOM.offsetWidth; return [(b.left - p.left) / z, (p.right - b.right) / z].map(Math.round) })
       const edge = sel === 'Common use' ? 94 - 13 : 16 // the table's source fits the text column
       eq([l, r], [edge, edge], 'distance from the sheet’s edges')
       if (spot === 'center') eq(after.y, before.y, `${sel}: page scrolled`)
@@ -290,14 +297,14 @@ for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['nar
 
 test('a short source lines up with the text, and widens once when a line needs it', 'text\n\n<div>hi</div>\n\nend', async h => {
   const x = () => h.page.evaluate(() => {
-    const left = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left }
-    return Math.round(left(document.querySelector('.source-box .cm-line')) - left(document.querySelector('.cm-line.u-p')))
+    const left = (e: Element) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left }
+    return Math.round(left(document.querySelector('.source-box .cm-line')!) - left(document.querySelector('.cm-line.u-p')!))
   })
   await h.put(await h.at('hi')); await h.tick()
   eq(await x(), 0, 'aligned')
   await h.page.keyboard.type('a'.repeat(60)); await h.tick(); eq(await x(), 0, 'still aligned')
   await h.page.keyboard.type('b'.repeat(20)); await h.tick(); eq(await x(), 16 + 13 - 94, 'wide')
-  eq(await h.page.evaluate(() => document.querySelector('.source-box .cm-line').getBoundingClientRect().height), 21, 'on one line')
+  eq(await h.page.evaluate(() => document.querySelector('.source-box .cm-line')!.getBoundingClientRect().height), 21, 'on one line')
   for (let i = 0; i < 30; i++) await h.page.keyboard.press('Backspace')
   await h.tick(); eq(await x(), 16 + 13 - 94, 'stays wide while open')
   await h.page.keyboard.press('Escape'); await h.put(await h.at('<div>') + 6); await h.tick()
@@ -333,12 +340,12 @@ test('typing HTML opens the box mid-word', 'x', async h => {
 
 test('scripts and handlers in HTML do not run', '<div><img src="x" onerror="window.bad=1"><script>window.bad=2</script><a href="javascript:window.bad=3">a</a></div>\n\nx', async h => {
   await h.page.waitForTimeout(200)
-  eq(await h.page.evaluate(() => window.bad ?? null), null)
+  eq(await h.page.evaluate(() => (window as { bad?: number }).bad ?? null), null)
   eq(await h.page.locator('.box a[href]').count(), 0)
 })
 
 test('clicking emphasis places the cursor without selecting', S.repeat(3), async h => {
-  const b = await h.page.locator('.t-em').first().boundingBox()
+  const b = (await h.page.locator('.t-em').first().boundingBox())!
   await h.page.mouse.move(b.x + 60, b.y + b.height / 2); await h.page.mouse.down()
   await h.page.mouse.move(b.x + 61, b.y + b.height / 2); await h.page.mouse.up(); await h.tick()
   eq(await h.page.evaluate(() => foolscap.view.state.selection.main.empty), true)
@@ -360,7 +367,7 @@ test('printed pages match the screen', LONG + '\n\n' + HTML, async h => {
   const n = (await h.layout()).breakPos.length + 1
   await h.page.evaluate(() => dispatchEvent(new Event('beforeprint')))
   await h.page.emulateMedia({ media: 'print' })
-  const over = await h.page.evaluate(() => [...document.querySelectorAll('.sheet')].map(s => s.querySelector('.typo').getBoundingClientRect().height))
+  const over = await h.page.evaluate(() => [...document.querySelectorAll('.sheet')].map(s => s.querySelector('.typo')!.getBoundingClientRect().height))
   eq(over.length, n)
   ok(Math.max(...over) <= 1122 - 2 * 94 + 13, 'sheet overflows: ' + Math.max(...over))
   const pdf = await h.page.pdf({ preferCSSPageSize: true, printBackground: true })
@@ -385,7 +392,7 @@ test('typing stays fast in a long document', Array.from({ length: 1500 }, (_, i)
 }, { alone: true })
 
 const shared = queue.filter(t => !t.alone)
-await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, async () => { while (shared.length) await shared.shift().run() }))
+await Promise.all(Array.from({ length: Math.min(4, availableParallelism()) }, async () => { while (shared.length) await shared.shift()!.run() }))
 for (const t of queue) if (t.alone) await t.run() // timing is only meaningful without neighbours
 
 await browser.close()

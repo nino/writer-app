@@ -13,23 +13,7 @@ export interface Handle {
   ready(ask: boolean): Promise<boolean>
 }
 
-interface Desktop {
-  start(): Promise<{ file: string | null; draft: string; first: boolean }>
-  read(path: string): Promise<{ text: string; mtime: number; base: string }>
-  mtime(path: string): Promise<number>
-  write(path: string, text: string): Promise<number>
-  saveAs(name: string): Promise<{ path: string; base: string } | null>
-  open(): Promise<void>
-  openDropped(file: File): Promise<void>
-  newWindow(draft?: string): Promise<void>
-  title(name: string, edited: boolean): Promise<void>
-  confirmClose(name: string): Promise<'save' | 'cancel' | 'discard'>
-  close(): Promise<void>
-  stay(): Promise<void>
-  pdf(name: string): Promise<string | null>
-  onCommand(f: (name: string) => void): void
-}
-export const desktop: Desktop | undefined = (window as any).desktop
+export const desktop = window.desktop
 
 export const embedded = !desktop && (() => { try { return window.top !== window } catch { return true } })()
 export const canUseDisk = !!desktop || (!embedded && 'showSaveFilePicker' in window)
