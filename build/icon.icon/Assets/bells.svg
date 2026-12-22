@@ -1,3 +1,3 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <g fill="#ffb52e"><circle cx="300" cy="532" r="44"/><circle cx="512" cy="244" r="44"/><circle cx="724" cy="532" r="44"/></g>
+  <g transform="rotate(-6 512 560)"><g fill="#ffd34d"><circle cx="206" cy="500" r="48"/><circle cx="818" cy="500" r="48"/><circle cx="512" cy="126" r="48"/></g><g fill="#a35a00"><rect x="180" y="506" width="52" height="10" rx="5"/><circle cx="206" cy="522" r="10"/><rect x="792" y="506" width="52" height="10" rx="5"/><circle cx="818" cy="522" r="10"/><rect x="486" y="132" width="52" height="10" rx="5"/><circle cx="512" cy="148" r="10"/></g></g>
 </svg>

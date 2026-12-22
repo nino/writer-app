@@ -6,13 +6,14 @@ import path from 'path'
 import { chromium } from 'playwright'
 
 const dir = import.meta.dirname
-interface Icon { 'fill-specializations': { value: { 'linear-gradient': string[] } }[]; groups: { layers: { 'image-name': string }[] }[] }
+interface Icon { 'fill-specializations': { value: { 'linear-gradient': string[] } }[]; groups: { layers: { 'image-name': string }[]; shadow: { kind: string } }[] }
 const icon: Icon = JSON.parse(readFileSync(path.join(dir, 'icon.icon/icon.json'), 'utf8'))
 const colour = (s: string) => `rgb(${s.replace('srgb:', '').split(',').slice(0, 3).map(n => Math.round(+n * 255)).join(',')})`
 const [top, bottom] = icon['fill-specializations'][0].value['linear-gradient'].map(colour)
 const layer = (name: string) => readFileSync(path.join(dir, 'icon.icon/Assets', name), 'utf8').replace(/^<svg[^>]*>|<\/svg>\s*$/g, '')
 // The first group in the file is the one in front.
-const groups = icon.groups.toReversed().map(g => g.layers.toReversed().map(l => layer(l['image-name'])).join(''))
+const groups = icon.groups.toReversed().map(g =>
+  `<g${g.shadow.kind === 'none' ? '' : ' filter="url(#lift)"'}>${g.layers.toReversed().map(l => layer(l['image-name'])).join('')}</g>`)
 
 /** Apple's rounded square, whose corners curve in gradually. */
 function squircle(size: number, r: number): string {
@@ -37,12 +38,12 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
     <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".4"/><stop offset=".4" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".1"/></linearGradient>
     <clipPath id="shape"><path d="${squircle(824, 185.4)}"/></clipPath>
     <filter id="drop" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dy="10" stdDeviation="10" flood-opacity=".3"/></filter>
-    <filter id="lift" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dy="12" stdDeviation="14" flood-color="#0b1a55" flood-opacity=".35"/></filter>
+    <filter id="lift" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dy="12" stdDeviation="14" flood-color="#06303a" flood-opacity=".35"/></filter>
   </defs>
   <g transform="translate(100 100)">
     <path d="${squircle(824, 185.4)}" fill="url(#fill)" filter="url(#drop)"/>
     <g clip-path="url(#shape)">
-      <g transform="scale(${824 / 1024})">${groups.map(g => `<g filter="url(#lift)">${g}</g>`).join('')}</g>
+      <g transform="scale(${824 / 1024})">${groups.join('')}</g>
       <path d="${squircle(824, 185.4)}" fill="none" stroke="url(#rim)" stroke-width="4"/>
     </g>
   </g>
