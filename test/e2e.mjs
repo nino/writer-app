@@ -280,12 +280,29 @@ for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['nar
       const after = await state()
       ok(after.top >= 0 && after.bottom <= after.h, `${sel} ${spot}: box out of view ${JSON.stringify({ before, after })}`)
       const [l, r] = await h.page.evaluate(() => { const b = document.querySelector('.source-box').getBoundingClientRect(), p = foolscap.view.contentDOM.getBoundingClientRect(), z = p.width / foolscap.view.contentDOM.offsetWidth; return [(b.left - p.left) / z, (p.right - b.right) / z].map(Math.round) })
-      eq([l, r], [16, 16], 'inset from the sheet')
+      const edge = sel === 'Common use' ? 94 - 13 : 16 // the table's source fits the text column
+      eq([l, r], [edge, edge], 'distance from the sheet’s edges')
       if (spot === 'center') eq(after.y, before.y, `${sel}: page scrolled`)
       await h.page.keyboard.press('Escape'); await h.tick()
     }
   }, { context: { viewport } })
 }
+
+test('a short source lines up with the text, and widens once when a line needs it', 'text\n\n<div>hi</div>\n\nend', async h => {
+  const x = () => h.page.evaluate(() => {
+    const left = e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().left }
+    return Math.round(left(document.querySelector('.source-box .cm-line')) - left(document.querySelector('.cm-line.u-p')))
+  })
+  await h.put(await h.at('hi')); await h.tick()
+  eq(await x(), 0, 'aligned')
+  await h.page.keyboard.type('a'.repeat(60)); await h.tick(); eq(await x(), 0, 'still aligned')
+  await h.page.keyboard.type('b'.repeat(20)); await h.tick(); eq(await x(), 16 + 13 - 94, 'wide')
+  eq(await h.page.evaluate(() => document.querySelector('.source-box .cm-line').getBoundingClientRect().height), 21, 'on one line')
+  for (let i = 0; i < 30; i++) await h.page.keyboard.press('Backspace')
+  await h.tick(); eq(await x(), 16 + 13 - 94, 'stays wide while open')
+  await h.page.keyboard.press('Escape'); await h.put(await h.at('<div>') + 6); await h.tick()
+  eq(await x(), 0, 'aligned when reopened')
+})
 
 test('editing a page break or comment does not move the pages', 'one\n\n\\newpage\n\ntwo\n\n<!-- note -->\n\nthree', async h => {
   const { breakPos } = await h.layout()

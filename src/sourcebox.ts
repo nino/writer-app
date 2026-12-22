@@ -8,7 +8,12 @@ import { defaultKeymap, undo, redo } from '@codemirror/commands'
 import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, getMetrics } from './layout'
 import { pointerIsDown } from './reveal'
 
-/** The box spans the sheet, a little in from its edges. With very narrow margins
+/** Border and padding between the box's edge and its text. */
+const EDGE = 13
+/** Advance width of IBM Plex Mono at the box's 13 px. */
+const CHAR = 13 * 0.6
+
+/** A wide box spans the sheet, a little in from its edges. With very narrow margins
  * the inset shrinks, so that the box still covers what it replaces. */
 const inset = () => Math.min(16, Math.max(0, getMetrics().marginX - 12))
 
@@ -17,6 +22,7 @@ const synced = Annotation.define<boolean>()
 export const sourceBox = ViewPlugin.fromClass(class {
   inner: EditorView | null = null
   dom: HTMLElement | null = null
+  wide = false
   constructor(readonly view: EditorView) {}
 
   update(u: ViewUpdate) {
@@ -44,7 +50,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const dom = this.dom = document.createElement('div')
     dom.className = 'source-box'
     const m = getMetrics()
-    dom.style.width = `${m.pageW - 2 * inset()}px`
+    this.wide = m.marginX - EDGE <= inset()
     // A picture stays visible below its one line of source; anything else is covered completely.
     if (box.box.type !== 'image') dom.style.minHeight = `${box.h + 16}px`
     dom.innerHTML = `<div class="source-label">${box.box.type === 'html' ? 'HTML' : box.box.type}</div>`
@@ -78,6 +84,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
           keymap.of(defaultKeymap),
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ 'aria-label': `Source of ${box.box.type}`, spellcheck: 'false' }),
+          EditorView.updateListener.of(u => { if (u.docChanged) this.fit(u.state) }),
           EditorView.updateListener.of(u => {
             if ((!u.docChanged && !u.selectionSet) || u.transactions.some(t => t.annotation(synced))) return
             const at = view.state.field(openBox)
@@ -99,6 +106,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
       }),
     })
     // The box needs its place before it gets focus, or the browser scrolls to where it isn't.
+    this.fit(inner.state)
     this.moveTo(this.findPlace())
     inner.contentDOM.focus({ preventScroll: true })
     this.show()
@@ -168,6 +176,18 @@ export const sourceBox = ViewPlugin.fromClass(class {
     if (dir) view.focus()
   }
 
+  /** Keeps the source in line with the text column while it fits there. Once a line
+   * needs more room the box stays wide until it closes, so it never jumps back and forth. */
+  fit(state: EditorState) {
+    const m = getMetrics()
+    if (!this.wide) {
+      for (const line of state.doc.iterLines()) {
+        if (line.replace(/\t/g, '    ').length * CHAR > m.contentW) { this.wide = true; this.place(); break }
+      }
+    }
+    this.dom!.style.width = `${this.wide ? m.pageW - 2 * inset() : m.contentW + 2 * EDGE}px`
+  }
+
   findPlace() {
     const { view } = this
     const box = view.state.field(openBox)
@@ -177,7 +197,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
     return {
       top: (view.documentTop - scroll.top) / view.scaleY + block.bottom - box.h + view.scrollDOM.scrollTop,
-      left: (base.left - scroll.left) / view.scaleX + inset() + view.scrollDOM.scrollLeft,
+      left: (base.left - scroll.left) / view.scaleX + (this.wide ? inset() : getMetrics().marginX - EDGE) + view.scrollDOM.scrollLeft,
     }
   }
 
