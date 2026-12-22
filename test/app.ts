@@ -2,6 +2,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+import { pathToFileURL } from 'url'
 import type { Dialog, MenuItem } from 'electron'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
 
@@ -110,5 +111,22 @@ await Promise.all([
     const s = fs.readFileSync(pdf, 'latin1')
     eq((s.match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length, 2, 'pages')
     eq(await page.evaluate(() => desktop!.read('/etc/hostname').then(() => 'read', () => 'refused')), 'refused')
+  }),
+  test('opens files dropped on the Dock icon, and each only once', async ({ dir, file, launch }) => {
+    const other = path.join(dir, 'other one.md')
+    fs.writeFileSync(file, 'first')
+    fs.writeFileSync(other, 'second')
+    // Linux desktops pass an address, with the space encoded.
+    const { app } = await launch(pathToFileURL(file).href)
+    // macOS reports a drop on the Dock icon with this event.
+    const drop = (f: string) => app.evaluate(({ app }, f) => { app.emit('open-file', { preventDefault() {} }, f) }, f)
+    const next = app.waitForEvent('window')
+    await drop(other)
+    const page = await next
+    await page.waitForFunction(() => window.foolscap)
+    eq(await text(page), 'second')
+    await drop(other); await drop(file)
+    await new Promise(r => setTimeout(r, 500))
+    eq(app.windows().length, 2, 'windows')
   }),
 ])

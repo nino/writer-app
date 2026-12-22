@@ -5,6 +5,7 @@ import type { SyntaxNode } from '@lezer/common'
 import type { Metrics } from './settings'
 import { parser, readInline, type BoxType } from './markdown'
 import { renderInline } from './render'
+import { frontMatterHTML } from './frontmatter'
 import type { Unit } from './units'
 
 /** Elements are put together in here, because pictures in the page itself start loading as soon as they exist. */
@@ -87,6 +88,7 @@ export function renderBoxes(units: readonly Unit[], m: Metrics) {
 }
 
 function render(type: BoxType, source: string, key: string): string {
+  if (type === 'front matter') return frontMatterHTML(source)
   if (type === 'html' && !/^\s*<(?:a|abbr|b|bdi|bdo|br|cite|code|em|i|img|kbd|mark|picture|q|s|samp|small|span|strong|sub|sup|svg|u|var|video|audio|iframe)\b/i.test(source) && /^\s*</.test(source)) return cleanHTML(source, key)
   const tree = parser.parse(source), node = tree.topNode.firstChild
   if (type === 'table' && node?.name === 'Table') return tableHTML(node, source)

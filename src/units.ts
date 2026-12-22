@@ -81,7 +81,7 @@ export function readUnits(doc: Text, blocks: readonly Block[], from: number, to:
       if (open && b.from === open.from) {
         units.push({ ...boxUnit('', b.to - b.from, open.box, open.h), breakAfter: open.breakAfter })
       } else {
-        const ghost = b.type === 'comment' || b.type === 'page break' || b.type === 'front matter'
+        const ghost = b.type === 'comment' || b.type === 'page break'
         units.push({ ...boxUnit(ghost ? '' : doc.sliceString(b.from, b.to), b.to - b.from, { type: b.type, html: '' }, ghost ? 0 : 6 * m.line), breakAfter: b.type === 'page break', ready: ghost })
       }
       continue

@@ -38,7 +38,7 @@ export const FONTS: Record<string, { label: string; css: string }> = {
 
 export const DEFAULTS: Settings = {
   paper: 'a4', customW: 210, customH: 297, marginX: 25, marginY: 25,
-  font: 'serif', size: 12, leading: 1.5, gap: 0.5, paragraphs: 'gap', indent: 1.5, justify: false, zoom: 'fit',
+  font: 'serif', size: 12, leading: 1.5, gap: 0.5, paragraphs: 'indent', indent: 1.5, justify: true, zoom: 'fit',
 }
 
 /** Everything the layout needs, in whole CSS pixels. */

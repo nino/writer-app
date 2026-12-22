@@ -53,6 +53,9 @@ function tools(page: Page) {
   return h
 }
 
+/** Most tests use left-aligned, spaced paragraphs, which are simpler to check. Those on defaults say so. */
+const PLAIN: Partial<Settings> = { paragraphs: 'gap', justify: false }
+
 async function runTest(name: string, text: string | null, fn: Test, opts: BrowserContextOptions = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, ...opts })
   const page = await ctx.newPage()
@@ -60,6 +63,7 @@ async function runTest(name: string, text: string | null, fn: Test, opts: Browse
   page.on('pageerror', e => errors.push(e.message))
   page.on('console', m => { if (m.type() === 'error' && !/ERR_|Failed to load/.test(m.text())) errors.push(m.text()) })
   if (text !== null) await page.addInitScript(t => { if (!localStorage['foolscap.draft']) localStorage['foolscap.draft'] = JSON.stringify({ name: 't.md', text: t, dirty: false, mtime: 0 }) }, text)
+  if (!name.includes('default')) await page.addInitScript(s => { if (!localStorage['foolscap.settings']) localStorage['foolscap.settings'] = s }, JSON.stringify(PLAIN))
   await page.goto('http://localhost:5198/')
   await page.waitForFunction(() => window.foolscap)
   const h = tools(page)
@@ -378,7 +382,7 @@ test('printed pages match the screen', LONG + '\n\n' + HTML, async h => {
 test('publishing markup for pictures shows as pictures', `---\ntitle: "A post"\nstatus: draft\n---\nFirst paragraph.\n\n\n\n<figure>${responsive(0)}<figcaption>(16 Aug 2026)</figcaption></figure>\n\n\n${responsive(1, 'Tall', 1067)}\n(17 Aug **2026**)\n\n${responsive(2)}\n\n## Door\n\nText with <img src="x.png" width="10" height="10"> inside.`, async h => {
   eq((await h.layout()).units.filter(u => u.kind !== 'sep').map(u => u.kind), ['box', 'p', 'empty', 'box', 'empty', 'box', 'box', 'h', 'p'])
   const [front, figure, tall, wide] = (await h.layout()).units.filter(u => u.kind === 'box')
-  eq(front.h, 0, 'front matter')
+  ok(front.h > 80, 'title and table')
   // 604 px wide pictures at 4:3, and one that is as tall as the page allows, with its caption cut off by the page.
   eq(wide.h, 454, 'height is known before the picture loads')
   ok(figure.h > 454, 'room for the caption')
@@ -460,6 +464,29 @@ test('the cursor cannot leave front matter upwards', '---\ntitle: x\nstatus: dra
   eq(await h.page.locator('.source-box').count(), 0)
   eq(await h.head(), before.indexOf('Text'))
   eq(await h.text(), before)
+})
+
+test('front matter shows as a title and a table', '---\ntitle: "Catio 3: Let’s <i>go</i>"\nstatus: draft\ndate: 2026-11-05T12:06:36+0000\nversion: 1.10\ntags: [cats, wood]\nempty:\nauthor:\n  name: Someone\n---\nText.', async h => {
+  const front = h.page.locator('.box .front')
+  eq(await front.locator('.front-title').innerText(), 'Catio 3: Let’s <i>go</i>')
+  eq(await front.evaluate(e => [...e.querySelectorAll(':scope > table > tbody > tr')].map(r => [...r.children].map(c => c.textContent))),
+    [['status', 'draft'], ['date', '2026-11-05T12:06:36+0000'], ['version', '1.10'], ['tags', 'cats, wood'], ['empty', ''], ['author', 'nameSomeone']])
+  const [title, page] = await h.page.evaluate(() => ['.front-title', '.cm-content'].map(s => { const e = document.querySelector(s)!, r = document.createRange(); r.selectNodeContents(e); const b = (s === '.cm-content' ? e : r).getBoundingClientRect(); return b.left + b.width / 2 }))
+  ok(Math.abs(title - page) < 1, 'title is centred')
+  // Focus alone leaves it closed, because the cursor starts in the text.
+  await h.page.evaluate(() => foolscap.view.focus()); await h.tick()
+  eq(await h.page.locator('.source-box').count(), 0)
+  await front.click(); await h.page.locator('.source-box').waitFor()
+  await h.page.keyboard.press('Escape'); await h.tick()
+  // Broken YAML shows as it is.
+  const at = await h.at('draft') + 5
+  await h.page.evaluate(at => foolscap.view.dispatch({ changes: { from: at, insert: ': x: "' } }), at); await h.tick()
+  ok((await front.innerText()).includes('status: draft: x: "'), 'source as text')
+})
+
+test('justified, indented text is the default', LONG, async h => {
+  const u = await h.page.evaluate(() => foolscap.view.state.field(foolscap.layoutField).units.filter(u => u.kind === 'p').slice(0, 3).map(u => [u.justify, u.first]))
+  eq(u, [[true, 0], [true, 24], [true, 24]])
 })
 
 test('the draft survives a reload', 'start', async h => {

@@ -151,6 +151,7 @@ async function open(doc: string): Promise<{ page: Page; ms: number }> {
   await page.route(/^https?:/, r => r.abort())
   page.on('pageerror', e => { console.log('page error: ' + e.message); process.exitCode = 1 })
   await page.addInitScript(t => {
+    localStorage['foolscap.settings'] = '{"justify":false}'
     if (t.length < 4_000_000) localStorage['foolscap.draft'] = JSON.stringify({ name: 't.md', text: t, dirty: false, mtime: 0 })
   }, doc)
   await page.goto('file://' + path.join(outDir, 'index.html'))

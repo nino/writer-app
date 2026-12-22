@@ -1,11 +1,12 @@
 import './fonts.css'
 import './style.css'
 import welcome from './welcome.md?raw'
-import { EditorState } from '@codemirror/state'
+import { EditorState, Text } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands'
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
 import { computeMetrics, metricsCSS, DEFAULTS, PAPERS, FONTS, type Settings } from './settings'
+import { frontMatter } from './markdown'
 import { setSheet } from './measure'
 import { clearInfo } from './units'
 import { setBoxSheet, setImageBase, whenStale, clearBoxes } from './boxes'
@@ -59,21 +60,31 @@ let handle: files.Handle | null = null
 let diskReady = false // whether we hold permission to write to `handle`
 let loading = false
 
-const makeState = (doc: string) => EditorState.create({
-  doc,
-  extensions: [
-    openBox, layoutField, separators, settler, reveal, sourceBox, clicks, writingKeys,
-    history(), search({ top: true }),
-    keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
-    EditorView.lineWrapping,
-    EditorView.contentAttributes.of({ class: 'typo', spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', 'aria-label': 'Document' }),
-    EditorView.scrollMargins.of(() => ({ top: 72, bottom: 72 })),
-    EditorView.updateListener.of(u => {
-      if (u.docChanged && !loading) changed()
-      if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
-    }),
-  ],
-})
+/** The start of the text, after any front matter, so that opening a file does not open its source box. */
+function textStart(doc: Text): number {
+  const front = frontMatter(doc)
+  if (front) for (let n = doc.lineAt(front.to).number + 1; n <= doc.lines; n++) if (doc.line(n).length) return doc.line(n).from
+  return 0
+}
+
+const makeState = (text: string) => {
+  const doc = Text.of(text.split('\n'))
+  return EditorState.create({
+    doc, selection: { anchor: textStart(doc) },
+    extensions: [
+      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, writingKeys,
+      history(), search({ top: true }),
+      keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
+      EditorView.lineWrapping,
+      EditorView.contentAttributes.of({ class: 'typo', spellcheck: 'true', autocorrect: 'on', autocapitalize: 'sentences', 'aria-label': 'Document' }),
+      EditorView.scrollMargins.of(() => ({ top: 72, bottom: 72 })),
+      EditorView.updateListener.of(u => {
+        if (u.docChanged && !loading) changed()
+        if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
+      }),
+    ],
+  })
+}
 
 function showCount() {
   const l = view.state.field(layoutField)

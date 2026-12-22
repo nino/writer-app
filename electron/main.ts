@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeTheme, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import fs from 'fs/promises'
 import path from 'path'
-import { pathToFileURL } from 'url'
+import { fileURLToPath, pathToFileURL } from 'url'
 import type { Calls, Command } from './bridge'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
@@ -179,6 +179,8 @@ function buildMenu() {
 // ---- opening files from the system
 
 const fromArgs = (argv: string[], cwd: string) => argv.slice(app.isPackaged ? 1 : 2)
+  // Linux desktops pass addresses instead of paths.
+  .map(a => a.startsWith('file://') ? fileURLToPath(a) : a)
   .filter(a => /\.(md|markdown|txt)$/i.test(a)).map(a => path.resolve(cwd, a))
 const waiting: string[] = []
 let ready = false
@@ -199,6 +201,8 @@ else {
   })
   app.whenReady().then(async () => {
     buildMenu()
+    // The packaged app has its own icon; in development it would be Electron's.
+    if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '../build/icon.png'))
     ready = true
     const list = [...waiting, ...fromArgs(process.argv, process.cwd())]
     if (!list.length) openWindow()

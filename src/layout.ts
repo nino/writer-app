@@ -215,7 +215,7 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
   let refill = !!old?.pending && !!tr?.effects.some(e => e.is(measured))
   for (const e of tr?.effects ?? []) if (e.is(staleBoxes)) {
     refill = true
-    units.forEach((u, i) => { if (u.box && u.box.type !== 'front matter' && (!open || starts[i] !== open.from) && e.value.has(boxKey(u))) units[i] = { ...u, ready: false } })
+    units.forEach((u, i) => { if (u.box && (!open || starts[i] !== open.from) && e.value.has(boxKey(u))) units[i] = { ...u, ready: false } })
   }
   const nearest = indexAt(starts, edit ? edit.toB : seen.from)
   if (edit && !restyled) {

@@ -7,23 +7,27 @@ A desktop app for writing markdown on real pages. You see A4 sheets (or another 
 ```bash
 pnpm install
 pnpm app      # build and start the desktop app
-pnpm dist     # package it for the system you are on, into release/
+pnpm pack     # package it into release/, without an installer
+pnpm dist     # the same, with an installer
 ```
 
 `pnpm dev` serves the same editor in a browser. For live reloading in the desktop shell, run `pnpm bundle` once and start it with `FOOLSCAP_DEV=http://localhost:5173 pnpm electron .` next to the dev server.
 
-The packaged app registers for `.md` and `.markdown` files. Builds are not signed.
+The packaged app registers for `.md`, `.markdown` and `.txt` files. On macOS you can drop them on its Dock icon. `pnpm app` runs inside Electron’s own app, whose Dock icon does not accept them. Builds are not signed.
+
+The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Building on a Mac with Xcode 26 gives the Liquid Glass version; otherwise the flat one is used. `pnpm icon` redraws the flat one after a change to the layers.
 
 ## How it behaves
 
 - **Control characters** (`*`, `**`, `` ` ``, link addresses, small inline HTML tags) are hidden until the cursor touches them. The line they are on may then run past the right margin. No other line moves and page breaks stay put.
 - **Block marks** (`#`, `>`, `-`) hang to the left of the text and take up no width.
 - **Paragraphs that start with a tag and contain a picture**, such as `<a><picture>…</picture></a>`, count as HTML blocks. Markdown between the tags still works.
+- **Front matter** shows its `title` as a large, centred heading and the other attributes as a table. YAML with a mistake in it shows as plain text.
 - **HTML blocks, tables, standalone images, comments and front matter** open their source in a box on top of the page. The rendered version keeps its place and height until the box closes. Escape or moving the cursor out closes it.
 - **Return** inserts a blank line and so starts a new paragraph. Shift-Return makes a line break (`\` at the end of the line).
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
-- **Page setup** has paper size, margins, typeface, line spacing, justified text, and either space between paragraphs or a first-line indent. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
+- **Page setup** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified and indented by default. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
 - Files are saved about a second after you stop typing. If another program changed the file in the meantime, the app asks instead of overwriting it.
 
 ## How it works
