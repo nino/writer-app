@@ -94,9 +94,22 @@ export const sourceBox = ViewPlugin.fromClass(class {
         ],
       }),
     })
-    this.place()
-    inner.focus()
-    inner.dispatch({ effects: EditorView.scrollIntoView(inner.state.selection.main.head) })
+    // The box needs its place before it gets focus, or the browser scrolls to where it isn't.
+    this.moveTo(this.findPlace())
+    inner.contentDOM.focus({ preventScroll: true })
+    this.show()
+  }
+
+  /** Scrolls only as far as needed to have the whole box in view, or else its cursor. */
+  show() {
+    const { view, inner, dom } = this
+    if (!inner || !dom) return
+    const r = dom.getBoundingClientRect(), s = view.scrollDOM.getBoundingClientRect()
+    const margin = 72 * view.scaleY
+    const top = s.top + margin, bottom = s.bottom - margin
+    if (r.height > bottom - top) inner.dispatch({ effects: EditorView.scrollIntoView(inner.state.selection.main.head) })
+    else if (r.top < top) view.scrollDOM.scrollTop -= (top - r.top) / view.scaleY
+    else if (r.bottom > bottom) view.scrollDOM.scrollTop += (r.bottom - bottom) / view.scaleY
   }
 
   /** Copies the document's text back into the box, after an undo for example. */
@@ -151,24 +164,25 @@ export const sourceBox = ViewPlugin.fromClass(class {
     if (dir) view.focus()
   }
 
+  findPlace() {
+    const { view } = this
+    const box = view.state.field(openBox)
+    if (!box) return null
+    // The gap before a page break belongs to the same block, so measure from the bottom of the slot.
+    const block = view.lineBlockAt(box.from)
+    const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
+    return {
+      top: (view.documentTop - scroll.top) / view.scaleY + block.bottom - box.h + view.scrollDOM.scrollTop,
+      left: (base.left - scroll.left) / view.scaleX + getMetrics().marginX + view.scrollDOM.scrollLeft,
+    }
+  }
+
+  moveTo(at: { top: number; left: number } | null) {
+    if (at && this.dom) { this.dom.style.top = `${at.top - 9}px`; this.dom.style.left = `${at.left - 13}px` }
+  }
+
   place() {
-    this.view.requestMeasure({
-      key: this,
-      read: view => {
-        const box = view.state.field(openBox)
-        if (!box) return null
-        // The gap before a page break belongs to the same block, so measure from the bottom of the slot.
-        const block = view.lineBlockAt(box.from)
-        const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
-        return {
-          top: (view.documentTop - scroll.top) / view.scaleY + block.bottom - box.h + view.scrollDOM.scrollTop,
-          left: (base.left - scroll.left) / view.scaleX + getMetrics().marginX + view.scrollDOM.scrollLeft,
-        }
-      },
-      write: at => {
-        if (at && this.dom) { this.dom.style.top = `${at.top - 9}px`; this.dom.style.left = `${at.left - 13}px` }
-      },
-    })
+    this.view.requestMeasure({ key: this, read: () => this.findPlace(), write: at => this.moveTo(at) })
   }
 
   tearDown() {

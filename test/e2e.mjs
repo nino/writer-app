@@ -269,6 +269,22 @@ test('an HTML block opens in a box without moving the page', HTML, async h => {
   await k.type('Q'); ok(/And.*Q/.test(await h.text()), 'typing continues in the page')
 })
 
+for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['narrow', { width: 700, height: 600 }]]) {
+  test(`clicking a box does not scroll it away (${size})`, null, async h => {
+    const state = () => h.page.evaluate(() => { const b = document.querySelector('.source-box')?.getBoundingClientRect(); return { y: foolscap.view.scrollDOM.scrollTop, top: b?.top, bottom: b?.bottom, h: innerHeight } })
+    for (const [sel, spot] of [['A note in HTML', 'center'], ['A note in HTML', 'low'], ['Common use', 'center']]) {
+      await h.page.evaluate(([s, low]) => { const v = foolscap.view, a = v.state.doc.toString().indexOf(s); v.dispatch({ effects: v.constructor.scrollIntoView(a, low ? { y: 'end', yMargin: 90 } : { y: 'center' }) }) }, [sel, spot === 'low'])
+      await h.page.waitForTimeout(100)
+      const before = await state()
+      await h.page.locator('.box', { hasText: sel }).click(); await h.page.waitForTimeout(150)
+      const after = await state()
+      ok(after.top >= 0 && after.bottom <= after.h, `${sel} ${spot}: box out of view ${JSON.stringify({ before, after })}`)
+      if (spot === 'center') eq(after.y, before.y, `${sel}: page scrolled`)
+      await h.page.keyboard.press('Escape'); await h.tick()
+    }
+  }, { context: { viewport } })
+}
+
 test('editing a page break or comment does not move the pages', 'one\n\n\\newpage\n\ntwo\n\n<!-- note -->\n\nthree', async h => {
   const { breakPos } = await h.layout()
   eq(breakPos.length, 1)
