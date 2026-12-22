@@ -279,6 +279,8 @@ for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['nar
       await h.page.locator('.box', { hasText: sel }).click(); await h.page.waitForTimeout(150)
       const after = await state()
       ok(after.top >= 0 && after.bottom <= after.h, `${sel} ${spot}: box out of view ${JSON.stringify({ before, after })}`)
+      const [l, r] = await h.page.evaluate(() => { const b = document.querySelector('.source-box').getBoundingClientRect(), p = foolscap.view.contentDOM.getBoundingClientRect(), z = p.width / foolscap.view.contentDOM.offsetWidth; return [(b.left - p.left) / z, (p.right - b.right) / z].map(Math.round) })
+      eq([l, r], [16, 16], 'inset from the sheet')
       if (spot === 'center') eq(after.y, before.y, `${sel}: page scrolled`)
       await h.page.keyboard.press('Escape'); await h.tick()
     }

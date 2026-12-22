@@ -8,6 +8,10 @@ import { defaultKeymap, undo, redo } from '@codemirror/commands'
 import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, getMetrics } from './layout'
 import { pointerIsDown } from './reveal'
 
+/** The box spans the sheet, a little in from its edges. With very narrow margins
+ * the inset shrinks, so that the box still covers what it replaces. */
+const inset = () => Math.min(16, Math.max(0, getMetrics().marginX - 12))
+
 const synced = Annotation.define<boolean>()
 
 export const sourceBox = ViewPlugin.fromClass(class {
@@ -40,7 +44,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const dom = this.dom = document.createElement('div')
     dom.className = 'source-box'
     const m = getMetrics()
-    dom.style.cssText = `min-width:${m.contentW + 24}px;max-width:${Math.max(m.pageW, m.contentW + 24)}px`
+    dom.style.width = `${m.pageW - 2 * inset()}px`
     // A picture stays visible below its one line of source; anything else is covered completely.
     if (box.box.type !== 'image') dom.style.minHeight = `${box.h + 16}px`
     dom.innerHTML = `<div class="source-label">${box.box.type === 'html' ? 'HTML' : box.box.type}</div>`
@@ -173,12 +177,12 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
     return {
       top: (view.documentTop - scroll.top) / view.scaleY + block.bottom - box.h + view.scrollDOM.scrollTop,
-      left: (base.left - scroll.left) / view.scaleX + getMetrics().marginX + view.scrollDOM.scrollLeft,
+      left: (base.left - scroll.left) / view.scaleX + inset() + view.scrollDOM.scrollLeft,
     }
   }
 
   moveTo(at: { top: number; left: number } | null) {
-    if (at && this.dom) { this.dom.style.top = `${at.top - 9}px`; this.dom.style.left = `${at.left - 13}px` }
+    if (at && this.dom) { this.dom.style.top = `${at.top - 9}px`; this.dom.style.left = `${at.left}px` }
   }
 
   place() {
