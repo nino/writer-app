@@ -579,7 +579,8 @@ for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['nar
       const after = await state()
       ok(after.top >= 0 && after.bottom <= after.h, `${sel} ${spot}: box out of view ${JSON.stringify({ before, after })}`)
       const [l, r] = await h.page.evaluate(() => { const b = document.querySelector('.source-box')!.getBoundingClientRect(), p = foolscap.view.contentDOM.getBoundingClientRect(), z = p.width / foolscap.view.contentDOM.offsetWidth; return [(b.left - p.left) / z, (p.right - b.right) / z].map(Math.round) })
-      eq([l, r], [16, 16], 'distance from the sheet’s edges')
+      const edge = sel === 'Common use' ? 94 - 13 : 16 // the table's source fits the text column
+      eq([l, r], [edge, edge], 'distance from the sheet’s edges')
       ok(Math.abs(after.top + after.y * after.z - slot - before.y * after.z + 9 * after.z) < 2, `${sel} ${spot}: source is not on the object ${JSON.stringify({ slot, before, after })}`)
       if (spot === 'center') eq(after.y, before.y, `${sel}: page scrolled`)
       await h.page.keyboard.press('Escape'); await h.tick()
@@ -587,7 +588,7 @@ for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['nar
   }, { context: { viewport } })
 }
 
-for (const font of ['times', 'serif', 'sans', 'courier']) test(`code has the x-height of the text around it (${font})`, 'text `code` more\n\n## Head `code`\n\n```\nblock\n```\n\n<pre><code>html</code></pre>\n\nend', async h => {
+for (const font of ['times', 'serif', 'sans', 'courier']) test(`code has nine tenths of the x-height of the text around it (${font})`, 'text `code` more\n\n## Head `code`\n\n```\nblock\n```\n\n<pre><code>html</code></pre>\n\nend', async h => {
   await setUp(h, { font })
   const check = (which: [string, string][]) => h.page.evaluate(which => which.map(([code, text]) => {
     const x = (s: string) => {
@@ -596,7 +597,7 @@ for (const font of ['times', 'serif', 'sans', 'courier']) test(`code has the x-h
       return { font: c.fontFamily, x: t.measureText('x').actualBoundingBoxAscent / 100 }
     }
     const a = x(code), b = x(text)
-    return { code, font: a.font, off: a.x / b.x - 1, size: getComputedStyle(document.querySelector(code)!).fontSize }
+    return { code, font: a.font, off: a.x / b.x / 0.9 - 1, size: getComputedStyle(document.querySelector(code)!).fontSize }
   }), which)
   const p = '.cm-line.u-p'
   const found = await check([['.u-p .t-code', p], ['.u-h2 .t-code', '.cm-line.u-h2'], ['.u-code', p], ['.box-content code', p]])
@@ -613,8 +614,8 @@ test('a short source lines up with the text, and widens once when a line needs i
   await h.put(await h.at('hi')); await h.tick()
   eq(await x(), 0, 'aligned')
   await h.page.keyboard.type('a'.repeat(40)); await h.tick(); eq(await x(), 0, 'still aligned')
-  await h.page.keyboard.type('b'.repeat(10)); await h.tick(); eq(await x(), 16 + 13 - 94, 'wide')
-  eq(await h.page.evaluate(() => document.querySelector('.source-box .cm-line')!.getBoundingClientRect().height), 23, 'on one line')
+  await h.page.keyboard.type('b'.repeat(17)); await h.tick(); eq(await x(), 16 + 13 - 94, 'wide')
+  eq(await h.page.evaluate(() => document.querySelector('.source-box .cm-line')!.getBoundingClientRect().height), 20, 'on one line')
   for (let i = 0; i < 30; i++) await h.page.keyboard.press('Backspace')
   await h.tick(); eq(await x(), 16 + 13 - 94, 'stays wide while open')
   await h.page.keyboard.press('Escape'); await h.put(await h.at('<div>') + 6); await h.tick()

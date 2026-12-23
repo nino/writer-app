@@ -270,8 +270,9 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .typo .u-h6 { color: var(--soft) }
 .typo .u-dim { color: var(--faint) }
 /* In a font size, 1ex is the x-height of the text around the element, and .4512 is that of Courier Prime at 1 px.
- * So lower-case letters come out as tall as those around them, in every typeface. */
-:root { --mono-size: calc(1ex * var(--x, 1) / .4512) }
+ * That would make lower-case letters as tall as those around them, in every typeface. Courier is so wide
+ * that it looks too large then, so it is set at nine tenths of that. */
+:root { --mono-size: calc(.9 * 1ex * var(--x, 1) / .4512) }
 .typo .cm-line.u.u-code, .typo .u.u-code, .typo .cm-line.u.u-fence, .typo .u.u-fence {
   font-family: var(--mono); font-size: var(--mono-size); background: var(--tint); padding-right: 12px; border-left: 12px solid var(--tint);
 }
