@@ -2,6 +2,7 @@
  *
  * It sits on top of the page. The rendered object keeps its place and height
  * underneath, so nothing below it moves until the box closes. */
+import { inStrip, onScreen, placeInRows } from './spread'
 import { Annotation, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { EditorView, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, undo, redo } from '@codemirror/commands'
@@ -240,11 +241,8 @@ export const sourceBox = ViewPlugin.fromClass(class {
     // The gap before a page break belongs to the same block, so measure from the bottom of the slot.
     // The editor gives positions of blocks in pixels of the screen, not of the page.
     const block = view.lineBlockAt(box.from)
-    const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
-    return {
-      top: ((note ? note.getBoundingClientRect().top : view.documentTop + block.bottom) - scroll.top) / view.scaleY - (note ? 0 : box.h) + view.scrollDOM.scrollTop,
-      left: (base.left - scroll.left) / view.scaleX + (this.wide ? inset() : getMetrics().marginX - EDGE) + view.scrollDOM.scrollLeft,
-    }
+    const y = inStrip(() => note ? note.getBoundingClientRect().top : view.documentTop + block.bottom - box.h * view.scaleY)
+    return onScreen(() => placeInRows(view, y, this.wide ? inset() : getMetrics().marginX - EDGE))
   }
 
   moveTo(at: { top: number; left: number } | null) {

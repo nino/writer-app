@@ -355,6 +355,85 @@ test('the page setup window moves, and stays open while writing', LONG, async h 
   ok(!await h.page.locator('#panel').isVisible(), 'closed')
 })
 
+const WIDE = { context: { viewport: { width: 1800, height: 1000 } } }
+const ROWS = LONG.replace('P5 ', '<div style="height:300px">tall</div>\n\nP5 ').replace('P30 ', '![](x.png)\n\nP30[^n] ') + '\n\n' + S.repeat(60) + '\n\nEnd.\n\n[^n]: A note.'
+test('pages side by side: the same pages, and every place in the text can be reached', ROWS, async h => {
+  const k = h.page.keyboard, spread = async (on: boolean) => { await h.page.locator('#setup').click(); await h.page.locator('#spread').setChecked(on); await h.page.locator('#done').click(); await h.tick() }
+  await h.page.evaluate(() => foolscap.settle())
+  const { breakPos } = await h.layout()
+  ok(breakPos.length >= 5, 'enough pages')
+  await spread(true)
+  eq((await h.layout()).breakPos, breakPos, 'breaks')
+  const n = breakPos.length + 1, pages = h.page.locator('.sheets > div')
+  eq(await pages.count(), n)
+  const [a, b, c] = await Promise.all([0, 1, 2].map(async i => (await pages.nth(i).boundingBox())!))
+  ok(a.y === b.y && b.x > a.x + a.width && c.y > a.y + a.height && c.x === a.x, 'two in a row')
+  // The "## " of a heading is hidden, which is where the difference of 3 comes from.
+  // The numbers and the first line of each page are where they belong on its sheet.
+  for (let i = 0; i < n; i++) {
+    if (i) await h.page.evaluate(p => { const v = foolscap.view; v.dispatch({ effects: (v.constructor as typeof import('@codemirror/view').EditorView).scrollIntoView(p, { y: 'center' }) }) }, breakPos[i - 1])
+    await h.tick()
+    const r = await h.page.evaluate(([i, from]) => {
+      const sheet = document.querySelectorAll('.sheets > div')[i].getBoundingClientRect(), v = foolscap.view
+      const foot = [...document.querySelectorAll('.gap-foot')].find(e => e.textContent === String(i + 1))?.getBoundingClientRect()
+      const at = v.coordsAtPos(from, 1), hit = at && v.posAtCoords({ x: at.left + 1, y: (at.top + at.bottom) / 2 })
+      return { foot: foot && [Math.round(sheet.bottom - foot.bottom), Math.round(foot.left + foot.width / 2 - sheet.left - sheet.width / 2)], top: at && at.top - sheet.top, left: at && at.left - sheet.left, hit }
+    }, [i, i ? breakPos[i - 1] : 0])
+    if (r.foot) ok(r.foot[0] > 20 && r.foot[0] < 70 && Math.abs(r.foot[1]) < 2, `number of page ${i + 1}: ${r.foot}`)
+    if (i) ok(r.top! > 90 && r.top! < 125 && r.left! > 90 && r.left! < 300 && [0, 3].includes(r.hit! - breakPos[i - 1]), `top of page ${i + 1}: ${JSON.stringify(r)}`)
+  }
+  // Down through all lines and back up, always in view, as in one column.
+  const walk = async (key: string) => {
+    const at: number[] = []
+    for (;;) {
+      await k.press(key)
+      const [p, seen] = await h.page.evaluate(() => { const v = foolscap.view, p = v.state.selection.main.head, c = v.coordsAtPos(p), s = v.scrollDOM.getBoundingClientRect(); return [p, !c || (c.top >= s.top - 1 && c.bottom <= s.bottom + 1)] as const })
+      ok(seen, `${key} left the view at ${p}`)
+      if (p === at.at(-1)) return at
+      at.push(p)
+      if (await h.page.locator('.source-box').count()) await k.press('Escape')
+      ok(at.length < 600, 'going in circles at ' + p)
+    }
+  }
+  await h.put(0)
+  const down = await walk('ArrowDown')
+  ok(down.every((p, i) => !i || p > down[i - 1]) && down.length > 150, 'down: ' + down)
+  await spread(false)
+  eq(await h.page.locator('.sheets').count(), 0)
+  eq((await h.layout()).breakPos, breakPos, 'breaks')
+  await h.put(0)
+  eq(await walk('ArrowDown'), down, 'the same steps as in one column')
+}, WIDE)
+
+test('pages side by side: selecting, typing and boxes', ROWS, async h => {
+  const k = h.page.keyboard
+  await h.page.locator('#setup').click(); await h.page.locator('#spread').check(); await h.page.locator('#done').click()
+  await h.page.evaluate(() => foolscap.settle())
+  const { breakPos } = await h.layout()
+  const xy = (p: number) => h.page.evaluate(p => { const c = foolscap.view.coordsAtPos(p, 1)!; return [c.left + 1, (c.top + c.bottom) / 2] as const }, p)
+  // From the first page to the second, whose top is next to it.
+  const from = await h.at('P1 '), to = breakPos[0] + 12, a = await xy(from), b = await xy(to)
+  ok(b[0] > 900 && b[1] < 300, 'on the right')
+  await h.page.mouse.move(...a); await h.page.mouse.down(); await h.page.mouse.move(...b, { steps: 4 }); await h.page.mouse.up()
+  eq(await h.page.evaluate(() => { const { anchor, head } = foolscap.view.state.selection.main; return [anchor, head] }), [from, to])
+  await h.page.mouse.click(...b); await k.type('xyz')
+  eq((await h.text()).slice(to, to + 3), 'xyz')
+  // A box opens over its place on the second or a later page.
+  await h.put(await h.at('P30')); await h.tick()
+  const box = h.page.locator('.box').last(), place = (await box.boundingBox())!
+  await box.click()
+  const open = (await h.page.locator('.source-box').boundingBox())!
+  ok(Math.abs(open.y - place.y) < 40 && Math.abs(open.x - place.x) < 40, JSON.stringify([open, place]))
+  await k.press('Escape')
+  // A narrower window has one column, at the same page.
+  const page = () => h.page.evaluate(() => { const v = foolscap.view, s = v.scrollDOM.getBoundingClientRect(), p = v.posAtCoords({ x: s.left + 250, y: s.top + 100 }, false)!; return foolscap.view.state.field(foolscap.layoutField).breakPos.filter(b => b <= p).length })
+  const before = await page()
+  await h.page.setViewportSize({ width: 1000, height: 1000 }); await h.tick()
+  eq(await h.page.locator('.sheets').count(), 0); eq(await page(), before)
+  await h.page.setViewportSize({ width: 2700, height: 1000 }); await h.tick()
+  ok(await h.page.evaluate(() => { const [a, , c] = [...document.querySelectorAll('.sheets > div')].map(e => e.getBoundingClientRect()); return a.top === c.top }), 'three in a row')
+}, WIDE)
+
 test('the list of a menu matches the rest, and the interface cannot be selected', LONG, async h => {
   await h.page.locator('#setup').click(); await h.page.locator('#paper').click()
   const letter = h.page.locator('#paper option[value=letter]')

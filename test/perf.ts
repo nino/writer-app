@@ -147,15 +147,15 @@ async function measure(paste: string): Promise<Times> {
   return out
 }
 
-async function open(doc: string): Promise<{ page: Page; ms: number }> {
-  const context = await (await chromium.launch()).newContext({ viewport: { width: 1200, height: 1000 } })
+async function open(doc: string, rows: boolean): Promise<{ page: Page; ms: number }> {
+  const context = await (await chromium.launch()).newContext({ viewport: { width: rows ? 1800 : 1200, height: 1000 } })
   const page = await context.newPage()
   await page.route(/^https?:/, r => r.abort())
   page.on('pageerror', e => { console.log('page error: ' + e.message); process.exitCode = 1 })
-  await page.addInitScript(t => {
-    localStorage['foolscap.settings'] = '{"justify":false}'
+  await page.addInitScript(({ t, rows }) => {
+    localStorage['foolscap.settings'] = JSON.stringify({ justify: false, spread: rows })
     if (t.length < 4_000_000) localStorage['foolscap.draft'] = JSON.stringify({ name: 't.md', text: t, dirty: false, mtime: 0 })
-  }, doc)
+  }, { t: doc, rows })
   await page.goto('file://' + path.join(outDir, 'index.html'))
   await page.waitForFunction(() => window.foolscap)
   const ms = await page.evaluate(() => new Promise<number>(r => requestAnimationFrame(() => setTimeout(() => r(performance.getEntriesByName('ready')[0]?.startTime ?? performance.now())))))
@@ -169,7 +169,7 @@ const queue = [...names]
 // Two at a time leaves enough of the processor to each for steady results.
 await Promise.all(Array.from({ length: availableParallelism() >= 4 ? 2 : 1 }, async () => {
   for (let name; (name = queue.shift());) {
-    const { page, ms } = await open(documents[name]())
+    const { page, ms } = await open(documents[name](), name === 'rows')
     const all = await page.evaluate(async () => {
       for (let l; (l = foolscap.view.state.field(foolscap.layoutField)).pending || l.loose;) await new Promise(r => setTimeout(r))
       return performance.now()

@@ -223,6 +223,16 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .gap-foot { bottom: calc(var(--my) + 28px + var(--my) / 2 - 8px) }
 .filler .gap-foot { bottom: calc(var(--my) / -2 - 8px) }
 
+/* Several pages in a row, see spread.ts. The sheets are drawn behind the text, page by page. */
+#scaler .cm-scroller.spread {
+  display: block !important; isolation: isolate; padding: 24px var(--right) 4px var(--left); orphans: 1; widows: 1;
+  column-count: var(--columns); gap: 0 28px; column-height: var(--high); column-wrap: wrap; column-fill: auto;
+}
+#scaler .spread > .cm-content.typo { margin: 0; background: none; box-shadow: none }
+.spread .gap-desk { display: none }
+.sheets { position: absolute; z-index: -1; left: var(--left); top: 24px; display: grid; grid-template-columns: repeat(var(--columns), var(--page-w)); grid-auto-rows: var(--page-h); gap: 28px }
+.sheets > div { background: var(--paper); --s: calc(var(--shadow) / var(--z, 1)); --o: calc(var(--outline) / var(--z, 1)); box-shadow: 0 0 0 var(--o) #000, var(--s) var(--s) 0 var(--o) #000 }
+
 /* Footnotes stand on the bottom margin of their page. */
 .notes { position: absolute; left: var(--mx); bottom: calc(2 * var(--my) + 28px); box-sizing: border-box; color: var(--ink); text-align: left; text-indent: 0; word-spacing: 0; white-space: normal; cursor: pointer }
 .filler .notes { left: 0; bottom: 0 }

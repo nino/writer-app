@@ -47,6 +47,8 @@ export const documents: Record<string, () => string> = {
   short: () => novel(3_000),
   novel: () => novel(100_000),
   huge: () => novel(500_000),
+  /** The novel once more, with its pages in rows of two. */
+  rows: () => novel(100_000),
   formatted: () => mixed(1500, (i, r) => [
     () => `## Heading *${i}* with \`code\``,
     () => Array.from({ length: 5 }, (_, k) => `${'  '.repeat(k % 3)}- ${words(r, 6)} **${words(r, 2)}** [${words(r, 2)}](https://example.com/${i}/${k})`).join('\n'),

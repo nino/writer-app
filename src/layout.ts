@@ -394,13 +394,32 @@ function draw(u: Unit, from: number): Range<Decoration> {
   return d.range(from)
 }
 
+const gapHeight = (b: PageBreak) => metrics.contentH - b.y + 2 * metrics.marginY + metrics.desk
+
+const sums = new WeakMap<Layout, Float64Array>()
+/** How much height the text before each unit takes, without the gaps that stand between two units. */
+export function heights(l: Layout): Float64Array {
+  let sum = sums.get(l)
+  if (sum) return sum
+  sums.set(l, sum = new Float64Array(l.units.length + 1))
+  const own = new Float64Array(l.units.length)
+  l.units.forEach((u, i) => { own[i] = u.type === 'lines' ? (i ? u.padTop : 0) + u.n * u.lh : u.h })
+  for (const b of l.breaks) {
+    const u = l.units[b.index]
+    if (b.line) own[b.index] += gapHeight(b)
+    else if (u?.type === 'lines') own[b.index] -= u.padTop
+  }
+  for (let i = 0; i < own.length; i++) sum[i + 1] = sum[i] + own[i]
+  return sum
+}
+
 const topLine = Decoration.line({ class: 'u-top' })
 function drawGaps(units: readonly Unit[], breaks: readonly PageBreak[], breakPos: readonly number[], endY: number, endFoot: readonly Part[] | undefined, notes: readonly Box[], length: number): DecorationSet {
   const out: Range<Decoration>[] = []
   if (units.length && !units[0].box) out.push(topLine.range(0))
   breaks.forEach((b, i) => {
     const u = units[b.index], block = !b.line
-    const height = metrics.contentH - b.y + 2 * metrics.marginY + metrics.desk
+    const height = gapHeight(b)
     out.push(Decoration.widget({ widget: new Gap(height, i + 1, block ? 0 : u.indent, block, footHTML(b.foot, notes, metrics)), block, side: !u ? 9 : block ? -2 : -1 }).range(Math.min(breakPos[i], length)))
     if (block && u && !u.box) out.push(topLine.range(breakPos[i]))
   })

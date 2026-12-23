@@ -2,6 +2,7 @@
  * their HTML where they were dropped. Until then only a mark shows the place, so
  * nothing unfinished can end up in the file. */
 import { StateEffect, StateField, EditorSelection, type EditorState } from '@codemirror/state'
+import { onScreen } from '../spread'
 import { EditorView, RectangleMarker, layer } from '@codemirror/view'
 import { isolateHistory } from '@codemirror/commands'
 import { layoutField } from '../layout'
@@ -33,7 +34,7 @@ const places = StateField.define<readonly Place[]>({
 export const picturePlaces = [places, layer({
   above: true, class: 'picture-places',
   update: u => u.docChanged || u.geometryChanged || u.viewportChanged || u.startState.field(places) !== u.state.field(places) || u.startState.field(layoutField) !== u.state.field(layoutField),
-  markers: view => view.state.field(places).flatMap(p => RectangleMarker.forRange(view, p.id === HOVER ? 'hover' : 'waiting', EditorSelection.cursor(p.pos))),
+  markers: view => onScreen(() => view.state.field(places).flatMap(p => RectangleMarker.forRange(view, p.id === HOVER ? 'hover' : 'waiting', EditorSelection.cursor(p.pos)))),
 })]
 
 /** The nearest place between two blocks. */

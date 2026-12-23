@@ -6,6 +6,7 @@ import { LANGUAGES } from './hyphenate'
 import { addIcons } from './icons'
 import { errorText } from './pictures/insert'
 import { desktop } from './files'
+import { canSpread } from './spread'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -37,6 +38,7 @@ export function setUpPanel({ changed, convert, close }: Uses) {
     $('for-indent').hidden = settings.paragraphs !== 'indent'
     $<HTMLSelectElement>('hyphens').disabled = !settings.justify
   }
+  $('for-spread').hidden = !canSpread
   custom()
   panel.addEventListener('input', e => {
     const f = e.target as HTMLInputElement

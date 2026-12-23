@@ -1,3 +1,4 @@
+import { inStrip } from './spread'
 import { EditorSelection, Prec, type SelectionRange } from '@codemirror/state'
 import { EditorView, keymap, type Command } from '@codemirror/view'
 import { BUTTONS } from './format'
@@ -100,7 +101,7 @@ const go = (dir: 1 | -1, extend: boolean, page = false): Command => view => {
   const { main } = view.state.selection
   const reach = page ? (view.scrollDOM.clientHeight * 0.8) : 0
   const from = !extend && !main.empty && !page ? EditorSelection.cursor(dir > 0 ? main.to : main.from) : main
-  const to = vertical(view, from, dir, reach)
+  const to = inStrip(() => vertical(view, from, dir, reach))
   const next = extend ? EditorSelection.range(main.anchor, to.head, to.goalColumn) : to
   view.dispatch({ selection: next, scrollIntoView: true, userEvent: 'select' })
   return true

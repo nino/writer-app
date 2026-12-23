@@ -7,6 +7,7 @@ import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/c
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
 import { computeMetrics, metricsCSS, type Settings } from './settings'
 import { settings, keepSetting, storedSettings, SETTINGS_KEY } from './stored'
+import { setSpread, spreading, topOfView, setTopOfView } from './spread'
 import { setUpPanel, startSettingsWindow } from './panel'
 import { frontMatter } from './markdown'
 import { setSheet } from './measure'
@@ -46,6 +47,7 @@ function applyMetrics() {
 async function applySettings(name?: keyof Settings) {
   setSmart(settings.smart)
   if (name === 'smart') return
+  if (name === 'spread') return applyZoom()
   const { font } = computeMetrics(settings)
   if (!fontsReady(font)) await loadFonts(font)
   applyMetrics()
@@ -70,8 +72,11 @@ function applyZoom() {
   $<HTMLInputElement>('zoom').value = String(Math.log2(z))
   $('zoom').ariaValueText = $('percent').textContent = `${Math.round(z * 100)}%`
   $('fit').setAttribute('aria-pressed', String(settings.zoom === 'fit'))
+  if (view) spreadPages()
   view?.requestMeasure()
 }
+
+const spreadPages = () => setSpread(view, settings.spread, view.state.field(layoutField).breaks.length + 1)
 
 /** The text that stays in place while zooming, and where in the window it is. Kept
  * for a whole drag of the slider, so that rounding does not add up. */
@@ -144,7 +149,7 @@ const makeState = (text: string) => {
   return EditorState.create({
     doc, selection: { anchor: textStart(doc) },
     extensions: [
-      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, formatting, smartTyping, picturePlaces, writingKeys,
+      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, formatting, smartTyping, picturePlaces, writingKeys, spreading,
       history(), search({ top: true }),
       EditorState.phrases.of({ next: 'Next', previous: 'Previous', all: 'All', 'match case': 'Match case', regexp: 'Regexp', 'by word': 'By word', replace: 'Replace', 'replace all': 'Replace all' }),
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
@@ -156,6 +161,7 @@ const makeState = (text: string) => {
         if (u.docChanged && !loading) changed()
         if (u.docChanged || u.selectionSet) reportPlace()
         if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
+        if (u.startState.field(layoutField).breaks.length !== u.state.field(layoutField).breaks.length) spreadPages()
       }),
     ],
   })
@@ -186,7 +192,7 @@ let restoring = false, placeTimer = 0
 function readPlace(): Place {
   const s = view.scrollDOM, { anchor, head } = view.state.selection.main
   // The editor gives heights in pixels of the screen.
-  const y = s.getBoundingClientRect().top - view.documentTop, line = view.lineBlockAtHeight(y)
+  const y = topOfView(view) * view.scaleY, line = view.lineBlockAtHeight(y)
   return { anchor, head, line: line.from, down: (y - line.top) / view.scaleY, left: s.scrollLeft }
 }
 function reportPlace() {
@@ -210,9 +216,9 @@ function restorePlace(p: Place) {
   }
   const hold = () => {
     if (!restoring) return
-    const off = view.lineBlockAt(fit(p.line)).top + p.down * view.scaleY - (s.getBoundingClientRect().top - view.documentTop)
+    const top = view.lineBlockAt(fit(p.line)).top / view.scaleY + p.down
     const before = s.scrollTop
-    if (Math.abs(off) > 0.5) s.scrollTop += off / view.scaleY
+    if (Math.abs(top - topOfView(view)) > 0.5 / view.scaleY) setTopOfView(view, top)
     s.scrollLeft = p.left
     const l = view.state.field(layoutField)
     still = !l.pending && !l.loose && Math.abs(s.scrollTop - before) <= 1 ? still + 1 : 0
@@ -713,6 +719,7 @@ async function start() {
   whenStale(keys => view.dispatch({ effects: staleBoxes.of(keys) }))
   applyZoom()
   showCount()
+  spreadPages()
   setUpSettings()
   followSettings()
   setUpZoom()
