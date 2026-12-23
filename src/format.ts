@@ -7,6 +7,8 @@ import { StateEffect, StateField, type ChangeSpec, type EditorState } from '@cod
 import { EditorView, type Command } from '@codemirror/view'
 import { layoutField, openBox, place, unitIndexAt, type Placed } from './layout'
 import type { Unit } from './units'
+import { editNote, noteAt } from './reveal'
+import { noteLabel } from './markdown'
 
 export type Style = 'bold' | 'italic' | 'strike' | 'code'
 export type BlockStyle = 'h1' | 'h2' | 'h3' | 'quote' | 'codeblock'
@@ -328,7 +330,34 @@ export const toggleBlock = (style: BlockStyle): Command => view => {
   return true
 }
 
-interface Button { id: Style | BlockStyle; key: string; run: Command; on: (state: EditorState) => boolean }
+/** Adds a footnote at the cursor and opens it. On an existing reference, opens that one. */
+const footnote: Command = view => {
+  const { state } = view, { doc } = state
+  if (state.field(openBox)) return false
+  const { head, to: pos } = state.selection.main
+  const known = noteAt(state, head)
+  if (known) { editNote(view, known); return true }
+  const l = state.field(layoutField), { u, from } = place(l, unitIndexAt(l, pos))
+  if ((u.kind !== 'p' && u.kind !== 'h') || pos < from + u.prefix.length) return true
+  const used = new Set(l.units.flatMap(u => u.box?.label ?? u.info?.inline.notes?.map(n => noteLabel(n.label)) ?? []))
+  let n = 1
+  while (used.has(String(n))) n++
+  // The text goes below the block with the cursor, after any other footnotes there.
+  let i = l.blocks.findLastIndex(b => b.from <= pos)
+  while (l.blocks[i + 1]?.tree.type.name === 'FootnoteDefinition') i++
+  const { tree, from: start } = l.blocks[i]
+  const end = doc.lineAt(Math.max(pos, start + doc.sliceString(start, start + tree.length).trimEnd().length)).to
+  const mark = `[^${n}]`, text = `\n\n${mark}: `
+  const after = end < doc.length && doc.lineAt(end + 1).length ? '\n' : ''
+  view.dispatch({
+    changes: [{ from: pos, insert: mark }, { from: end, insert: text + after }],
+    selection: { anchor: end + mark.length + text.length }, userEvent: 'input',
+  })
+  view.focus()
+  return true
+}
+
+interface Button { id: Style | BlockStyle | 'footnote'; key: string; run: Command; on: (state: EditorState) => boolean }
 const inline = (id: Style, key: string): Button => ({ id, key, run: toggle(id), on: s => hasStyle(s, id) })
 const block = (id: BlockStyle, key: string): Button => ({ id, key, run: toggleBlock(id), on: s => hasBlock(s, id) })
 /** Everything the toolbar offers, by the ids of its buttons. */
@@ -336,6 +365,7 @@ export const BUTTONS: readonly Button[] = [
   block('h1', 'Mod-Alt-1'), block('h2', 'Mod-Alt-2'), block('h3', 'Mod-Alt-3'),
   inline('bold', 'Mod-b'), inline('italic', 'Mod-i'), inline('strike', 'Mod-Shift-x'), inline('code', 'Mod-e'),
   block('quote', 'Mod-Shift-.'), block('codeblock', 'Mod-Alt-c'),
+  { id: 'footnote', key: 'Mod-Alt-f', run: footnote, on: s => !s.field(openBox) && noteAt(s, s.selection.main.head) > 0 },
 ]
 const mac = /Mac|iP/.test(navigator.platform)
 /** A shortcut as people write it. */

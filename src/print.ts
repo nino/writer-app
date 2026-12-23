@@ -1,6 +1,7 @@
 /** Builds one element per sheet from the same layout the editor shows. */
 import type { Layout } from './layout'
-import { getMetrics } from './layout'
+import { boxHTML, getMetrics } from './layout'
+import { footHTML } from './footnotes'
 import { isStretched, lineBreaks, typesetLines } from './measure'
 import { renderLine, escapeHTML } from './render'
 import type { Unit } from './units'
@@ -28,7 +29,7 @@ export function renderPages(l: Layout): string {
     if (l.breaks[next]?.index === i && l.breaks[next].line === 0) { pages.push([]); next++ }
     const page = () => pages[pages.length - 1]
     if (u.box) {
-      if (u.h) page().push(`<div class="box" style="height:${u.h}px"><div class="box-content">${u.box.html}</div></div>`)
+      if (u.h) page().push(`<div class="box" style="height:${u.h}px"><div class="box-content">${boxHTML(u)}</div></div>`)
       return
     }
     let from = u.prefix.length, first = true
@@ -42,5 +43,9 @@ export function renderPages(l: Layout): string {
     }
     page().push(line(u, from, u.text.length, first))
   })
-  return pages.map((p, i) => `<section class="sheet"><div class="typo">${p.join('')}</div><span class="sheet-foot">${i + 1}</span></section>`).join('')
+  // The rest of a long footnote can need pages of its own.
+  while (next++ < l.breaks.length) pages.push([])
+  const boxes = l.notes.map(n => n.box)
+  const foot = (i: number) => footHTML(i < l.breaks.length ? l.breaks[i].foot : l.endFoot, boxes, m)
+  return pages.map((p, i) => `<section class="sheet"><div class="typo">${p.join('')}${foot(i)}</div><span class="sheet-foot">${i + 1}</span></section>`).join('')
 }

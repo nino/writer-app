@@ -7,7 +7,7 @@
  * characters, so that revealing one does not shift the words before it. */
 import { StateEffect, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
-import { layoutField, unitIndexAt, getMetrics, unitAt, place } from './layout'
+import { layoutField, unitIndexAt, getMetrics, unitAt, place, intoNote } from './layout'
 import { isStretched, lineBreaks, typesetLines, measureLines, measureBreaks } from './measure'
 
 class Break extends WidgetType {
@@ -30,6 +30,19 @@ class Bullet extends WidgetType {
     const el = document.createElement('span')
     el.className = 'hang bullet' + (this.task ? ' task' : '')
     el.style.cssText = hangStyle(this.width)
+    el.textContent = this.text
+    return el
+  }
+  ignoreEvent() { return false }
+}
+
+/** Stands in for `[^label]`. */
+class NoteNumber extends WidgetType {
+  constructor(readonly text: string) { super() }
+  eq(o: NoteNumber) { return o.text === this.text }
+  toDOM() {
+    const el = document.createElement('span')
+    el.className = 't-note'
     el.textContent = this.text
     return el
   }
@@ -90,7 +103,8 @@ function buildFor(state: EditorState, ranges: readonly { from: number; to: numbe
     for (const h of hides) {
       if (h.from < end) continue
       end = h.to
-      out.push((touches(from + h.near, from + h.far) ? control : conceal).range(from + h.from, from + h.to))
+      const plain = h.text === undefined ? conceal : Decoration.replace({ widget: new NoteNumber(h.text) })
+      out.push((touches(from + h.near, from + h.far) ? control : plain).range(from + h.from, from + h.to))
     }
     const stretched = isStretched(u)
     if (stretched) {
@@ -148,6 +162,19 @@ export const reveal = ViewPlugin.fromClass(class {
 
 export const pointerIsDown = (view: EditorView) => view.plugin(reveal)?.pointer ?? false
 
+/** The number of the footnote referred to at `pos`, or 0. */
+export function noteAt(state: EditorState, pos: number): number {
+  const { u, from } = unitAt(state, pos)
+  const i = u.info?.inline.notes?.findIndex(n => pos >= from + n.from && pos <= from + n.to) ?? -1
+  return u.numbers?.[i] ?? 0
+}
+
+/** Puts the cursor at the end of a footnote, which opens its source. */
+export function editNote(view: EditorView, number: number) {
+  const l = view.state.field(layoutField), note = l.notes[number - 1]
+  if (note) view.dispatch({ selection: { anchor: place(l, note.i).to }, annotations: intoNote.of(true) })
+}
+
 export const clicks = EditorView.domEventHandlers({
   mousedown(e, view) {
     const t = e.target as HTMLElement
@@ -158,6 +185,17 @@ export const clicks = EditorView.domEventHandlers({
       view.dispatch({ changes: { from: at, to: at + 1, insert: view.state.sliceDoc(at, at + 1) === ' ' ? 'x' : ' ' }, userEvent: 'input.toggle' })
       e.preventDefault()
       return true
+    }
+    const note = t.closest<HTMLElement>('[data-note]')
+    if (note) {
+      e.preventDefault()
+      view.focus()
+      editNote(view, +note.dataset.note!)
+      return true
+    }
+    if ((e.metaKey || e.ctrlKey) && t.closest('.t-note')) {
+      const number = noteAt(view.state, view.posAtDOM(t.closest('.t-note')!))
+      if (number) { e.preventDefault(); view.focus(); editNote(view, number); return true }
     }
     const link = t.closest<HTMLElement>('[data-href]')
     if (link && (e.metaKey || e.ctrlKey) && /^(https?:|mailto:)/i.test(link.dataset.href!)) {

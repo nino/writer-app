@@ -7,6 +7,7 @@ import { EditorView, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/vie
 import { defaultKeymap, undo, redo } from '@codemirror/commands'
 import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, place, getMetrics } from './layout'
 import { pointerIsDown } from './reveal'
+import { smartTyping } from './smart'
 
 /** Border and padding between the box's edge and its text. */
 const EDGE = 13
@@ -23,6 +24,8 @@ export const sourceBox = ViewPlugin.fromClass(class {
   inner: EditorView | null = null
   dom: HTMLElement | null = null
   wide = false
+  /** The footnote that is being scrolled to before it opens. */
+  sought = 0
   constructor(readonly view: EditorView) {}
 
   update(u: ViewUpdate) {
@@ -40,8 +43,30 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const { u, from: start, to: end } = unitAt(view.state, head)
     // A box that has not been measured yet opens as soon as it has.
     if (!u.box || !u.ready || from < start || to > end) return
+    if (u.number && !this.noteElement(u.number)) return this.seek(u.number)
+    this.sought = 0
     view.dispatch({ effects: setOpenBox.of({ from: start, to: end, h: u.h, box: u.box, breakAfter: u.breakAfter }) })
     this.open()
+  }
+
+  /** Where a footnote is shown, if that page is on screen or close to it. */
+  noteElement(number: number) { return this.view.contentDOM.querySelector<HTMLElement>(`.note[data-note="${number}"]`) }
+
+  /** The number of the open footnote, or 0. */
+  noteNumber() {
+    const box = this.view.state.field(openBox)
+    return box ? unitAt(this.view.state, box.from).u.number ?? 0 : 0
+  }
+
+  /** Scrolls to the foot of the page with a footnote, then tries again to open it. */
+  seek(number: number) {
+    const { view } = this, l = view.state.field(layoutField)
+    if (this.sought === number) { this.sought = 0; return }
+    this.sought = number
+    const page = l.breaks.findIndex(b => b.foot?.some(p => p.id === number))
+    const pos = Math.min(page < 0 ? view.state.doc.length : l.breakPos[page], view.state.doc.length)
+    view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
+    view.requestMeasure({ read: () => {}, write: () => { queueMicrotask(() => this.maybeOpen()) } })
   }
 
   open() {
@@ -53,7 +78,8 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const m = getMetrics()
     this.wide = m.marginX - EDGE <= inset()
     // A picture stays visible below its one line of source; anything else is covered completely.
-    if (box.box.type !== 'image') dom.style.minHeight = `${box.h + 16}px`
+    const note = this.noteElement(this.noteNumber())
+    if (box.box.type !== 'image') dom.style.minHeight = `${(note?.offsetHeight ?? box.h) + 16}px`
     dom.innerHTML = `<div class="source-label">${box.box.type === 'html' ? 'HTML' : box.box.type}</div>`
     view.scrollDOM.append(dom)
 
@@ -84,9 +110,10 @@ export const sourceBox = ViewPlugin.fromClass(class {
             { key: 'Mod-y', mac: 'Mod-Shift-z', run: () => redo(view), preventDefault: true },
             { key: 'Mod-Shift-z', run: () => redo(view), preventDefault: true },
           ])),
+          box.box.type === 'footnote' ? smartTyping : [],
           keymap.of(defaultKeymap),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ 'aria-label': `Source of ${box.box.type}`, spellcheck: 'false' }),
+          EditorView.contentAttributes.of({ 'aria-label': `Source of ${box.box.type}`, spellcheck: String(box.box.type === 'footnote') }),
           EditorView.updateListener.of(u => { if (u.docChanged) this.fit(u.state) }),
           EditorView.updateListener.of(u => {
             if ((!u.docChanged && !u.selectionSet) || u.transactions.some(t => t.annotation(synced))) return
@@ -154,12 +181,22 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const box = view.state.field(openBox)
     if (!box) return
     this.tearDown()
+    const number = unitAt(view.state, box.from).u.number
     view.dispatch({ effects: setOpenBox.of(null) })
     const l = view.state.field(layoutField)
     const text = (i: number) => l.units[i].kind !== 'sep' && l.units[i].kind !== 'tail'
     const { main } = view.state.selection
     const inside = main.head >= box.from && main.head <= box.to
     if (!dir && !inside) return
+    // From a footnote, the cursor goes back to where the text refers to it.
+    const ref = number && l.notes[number - 1]
+    if (ref) {
+      const { u, from } = place(l, ref.ref)
+      const at = u.info!.inline.notes!.find((_, i) => u.numbers![i] === number)
+      if (at) view.dispatch({ selection: { anchor: from + at.to }, scrollIntoView: dir !== 0 })
+      if (dir) view.focus()
+      return
+    }
     // The source may have turned into several units, so search from its edges.
     let target = -1
     if (dir < 0) {
@@ -184,7 +221,8 @@ export const sourceBox = ViewPlugin.fromClass(class {
    * needs more room the box stays wide until it closes, so it never jumps back and forth. */
   fit(state: EditorState) {
     const m = getMetrics()
-    if (!this.wide) {
+    // Notes are prose, whose lines are always long.
+    if (!this.wide && this.view.state.field(openBox)?.box.type !== 'footnote') {
       for (const line of state.doc.iterLines()) {
         if (line.replace(/\t/g, '    ').length * CHAR > m.contentW) { this.wide = true; this.place(); break }
       }
@@ -196,12 +234,15 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const { view } = this
     const box = view.state.field(openBox)
     if (!box) return null
+    const number = this.noteNumber()
+    const note = number ? this.noteElement(number) : null
+    if (number && !note) return null // scrolled out of view, and has not moved
     // The gap before a page break belongs to the same block, so measure from the bottom of the slot.
     // The editor gives positions of blocks in pixels of the screen, not of the page.
     const block = view.lineBlockAt(box.from)
     const base = view.contentDOM.getBoundingClientRect(), scroll = view.scrollDOM.getBoundingClientRect()
     return {
-      top: (view.documentTop + block.bottom - scroll.top) / view.scaleY - box.h + view.scrollDOM.scrollTop,
+      top: ((note ? note.getBoundingClientRect().top : view.documentTop + block.bottom) - scroll.top) / view.scaleY - (note ? 0 : box.h) + view.scrollDOM.scrollTop,
       left: (base.left - scroll.left) / view.scaleX + (this.wide ? inset() : getMetrics().marginX - EDGE) + view.scrollDOM.scrollLeft,
     }
   }

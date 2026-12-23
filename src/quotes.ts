@@ -3,7 +3,7 @@
 import type { Block } from './markdown'
 
 /** Parts whose text stays as it is. */
-const VERBATIM = /^(FencedCode|CodeBlock|InlineCode|HTMLTag|Comment|CommentBlock|ProcessingInstruction|ProcessingInstructionBlock|URL|Autolink|LinkReference|LinkTitle|LinkLabel|HorizontalRule|TableDelimiter|Escape|Entity)$/
+const VERBATIM = /^(FencedCode|CodeBlock|InlineCode|HTMLTag|Comment|CommentBlock|ProcessingInstruction|ProcessingInstructionBlock|URL|Autolink|LinkReference|LinkTitle|LinkLabel|HorizontalRule|TableDelimiter|FootnoteReference|FootnoteLabel|Escape|Entity)$/
 /** Control characters, which quotes have to look past to see what they stand next to. */
 const MARKS = /^(EmphasisMark|StrikethroughMark|LinkMark|HeaderMark|QuoteMark|ListMark|TaskMarker)$/
 const TAG = /<!--[\s\S]*?(?:-->|$)|<(script|style|pre|code|kbd|samp|textarea)\b(?:"[^"]*"|'[^']*'|[^'">])*>[\s\S]*?(?:<\/\1\s*>|$)|<\/?[a-z](?:"[^"]*"|'[^']*'|[^'">])*>/gi
@@ -16,7 +16,7 @@ function readMask(block: Block, text: string): Uint8Array {
   block.tree.iterate({
     enter({ name, from, to }) {
       if (MARKS.test(name)) mask.fill(1, from, to)
-      else if (VERBATIM.test(name)) { mask.fill(/^(HTMLTag|Comment|URL|LinkTitle|LinkLabel|TableDelimiter)/.test(name) ? 1 : 2, from, to); return false }
+      else if (VERBATIM.test(name)) { mask.fill(/^(HTMLTag|Comment|URL|LinkTitle|LinkLabel|TableDelimiter|Footnote)/.test(name) ? 1 : 2, from, to); return false }
     },
   })
   // The parser does not look inside HTML blocks, nor at what is between two tags.

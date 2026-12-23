@@ -81,6 +81,8 @@ export interface Metrics {
   listIndent: number
   quoteIndent: number
   heads: { size: number; line: number; padTop: number }[]
+  /** Footnotes: size and height of their lines, and the space above the first one. */
+  note: { size: number; line: number; sep: number }
   /** Vertical space between two sheets on screen. */
   desk: number
 }
@@ -118,6 +120,7 @@ export function computeMetrics(s: Settings): Metrics {
       line: Math.round(Math.max(fontSize * k * 1.22, i > 2 ? line : 0)),
       padTop: Math.round(line * [0.5, 0.6, 0.4, 0.2, 0.2, 0.2][i]),
     })),
+    note: { size: fontSize * 5 / 6, line: Math.round(line * 5 / 6), sep: Math.round(line * 0.8) },
     desk: 28,
   }
 }
@@ -133,6 +136,9 @@ export function metricsCSS(m: Metrics): string {
 .typo .u.u-fence { line-height: ${Math.round(m.line / 2)}px; }
 ${m.heads.map((h, i) => `.typo .u.u-h${i + 1} { font-size: ${h.size}px; line-height: ${h.line}px; padding-top: ${h.padTop}px; }`).join('\n')}
 .typo .u.u-top { padding-top: 0; }
+.typo .notes, .typo .note, .typo .gap .notes { font: 400 ${m.note.size}px/${m.note.line}px ${m.font}; }
+.typo .notes { width: ${m.contentW}px; padding-top: ${m.note.sep}px; --above: ${m.note.sep}px; }
+.typo .note p { ${m.justify ? 'text-align: justify;' : ''} }
 :root { --page-w: ${m.pageW}px; --page-h: ${m.pageH}px; --mx: ${m.marginX}px; --my: ${m.marginY}px; --content-w: ${m.contentW}px; --line: ${m.line}px; }
 @page { size: ${m.mmW}mm ${m.mmH}mm; margin: 0; }
 `

@@ -3,9 +3,15 @@
 import type { Text } from '@codemirror/state'
 import type { Metrics } from './settings'
 import type { Flow } from './paginate'
-import { readStructure, readPrefix, readInline, countWords, type Block, type Inline, type BoxType, type Prefix, type LineCtx, type BoxRange, type Span } from './markdown'
+import { NOTE, noteLabel, readStructure, readPrefix, readInline, countWords, type Block, type Inline, type BoxType, type Prefix, type LineCtx, type BoxRange, type Span } from './markdown'
 
-export interface Box { type: BoxType; html: string }
+export interface Box {
+  type: BoxType
+  html: string
+  /** Of a footnote. */
+  label?: string
+  lines?: number
+}
 
 /** What is known about a line of text. Shared between identical lines. */
 export interface Info {
@@ -43,6 +49,14 @@ export interface Unit extends Flow {
   /** Range of the surrounding code block, relative to the start of the unit. */
   group?: Span
   box?: Box
+  /** Number of words, for boxes that count. */
+  words?: number
+  /** Of a footnote, 0 if nothing refers to it. */
+  number?: number
+  /** Of the footnotes referred to, 0 for those that do not exist. */
+  numbers?: number[]
+  /** Under which `info` is kept, for lines that refer to footnotes. */
+  key?: string
 }
 
 const NO_PREFIX: Prefix = { length: 0, bullet: '', task: -1 }
@@ -59,8 +73,10 @@ export const clearInfo = () => {
 
 export interface OpenBox extends Span { h: number; box: Box; breakAfter?: boolean }
 
-/** Reads the source lines from `from` to `to`. `before` is the unit in front of them. */
-export function readUnits(doc: Text, blocks: readonly Block[], from: number, to: number, before: Unit | undefined, special: { open: OpenBox | null; front: Span | null }, m: Metrics): Unit[] {
+export const isNote = (u?: Unit) => u?.box?.type === 'footnote'
+
+/** Reads the source lines from `from` to `to`. `before` are the units in front of them. */
+export function readUnits(doc: Text, blocks: readonly Block[], from: number, to: number, before: readonly Unit[], special: { open: OpenBox | null; front: Span | null }, m: Metrics): Unit[] {
   const { lines, boxes } = readStructure(blocks, doc)
   const { open, front } = special
   if (front) boxes.push({ ...front, type: 'front matter' })
@@ -69,6 +85,7 @@ export function readUnits(doc: Text, blocks: readonly Block[], from: number, to:
   for (const b of boxes) boxAt.set(b.from, b)
 
   const units: Unit[] = []
+  const at = (i: number): Unit | undefined => i < 0 ? before[before.length + i] : units[i]
   let number = doc.lineAt(from).number, pos = from, blanks = 0, skip = -1
   const last = doc.lineAt(to).number
   for (const text of doc.iterLines(number, last + 1)) {
@@ -80,6 +97,15 @@ export function readUnits(doc: Text, blocks: readonly Block[], from: number, to:
     if (b) {
       skip = b.to
       blanks = 0
+      if (b.type === 'footnote') {
+        // Paragraphs around a footnote are spaced as if it were not there.
+        const sep = units[units.length - 1]
+        if (sep?.kind === 'sep') units[units.length - 1] = close(sep)
+        const text = doc.sliceString(b.from, b.to), label = NOTE.exec(text), mine = open?.from === b.from
+        const box = mine ? open.box : { type: b.type, html: '', label: noteLabel(label![1]), lines: Math.ceil((text.length * m.note.size * 0.46) / m.contentW) }
+        units.push({ ...boxUnit(mine ? '' : text, b.to - b.from, box, 0), words: countWords(text), ready: mine })
+        continue
+      }
       if (open && b.from === open.from) {
         units.push({ ...boxUnit('', b.to - b.from, open.box, open.h), breakAfter: open.breakAfter })
       } else {
@@ -91,7 +117,7 @@ export function readUnits(doc: Text, blocks: readonly Block[], from: number, to:
     const c = lines.get(n)
     if (!c || (c.kind === 'p' && !/\S/.test(text))) {
       // Blank lines alternate between the space that separates two paragraphs and an empty paragraph.
-      const prev = units.length ? units[units.length - 1] : before
+      const prev = at(units.length - 1)
       const lead = !prev || (prev.kind === 'empty' && blanks === 0)
       const kind: Kind = lead ? 'empty' : blanks % 2 ? 'empty' : end === doc.length ? 'tail' : 'sep'
       if (!lead) blanks++
@@ -102,16 +128,21 @@ export function readUnits(doc: Text, blocks: readonly Block[], from: number, to:
     let first = 0
     if (m.firstLine && c.kind === 'p' && !c.quote && !c.list && (c.para < 0 || c.para >= start)) {
       // The first paragraph after a heading, list, table or empty line starts flush left.
-      const sep = units[units.length - 1], prev = units[units.length - 2] ?? before
+      const sep = units[units.length - 1]
+      let i = units.length - 2
+      while (isNote(at(i)) || (at(i)?.kind === 'sep' && isNote(at(i + 1)))) i--
+      const prev = at(i)
       if (sep?.kind === 'sep' && prev?.kind === 'p' && !prev.indent) {
         first = m.firstLine
-        units[units.length - 1] = { ...sep, h: 0, cls: sep.cls + ' u-close' }
+        units[units.length - 1] = close(sep)
       }
     }
     units.push(lineUnit(start, end, text, c, doc, m, first))
   }
   return units
 }
+
+const close = (sep: Unit): Unit => ({ ...sep, h: 0, cls: 'u u-sep u-close' })
 
 function boxUnit(text: string, len: number, box: Box, h: number): Unit {
   return { type: 'block', kind: 'box', len, box, h, n: 0, lh: 0, padTop: 0, cls: '', indent: 0, quote: 0, first: 0, justify: false, prefix: NO_PREFIX, text, ready: true }
@@ -123,6 +154,8 @@ function blank(len: number, kind: Kind, m: Metrics): Unit {
     cls: `u u-${kind}`, indent: 0, quote: 0, first: 0, justify: false, prefix: NO_PREFIX, text: '', ready: true,
   }
 }
+
+const estimate = (length: number, indent: number, m: Metrics) => Math.max(1, Math.ceil((length * m.fontSize * 0.46) / (m.contentW - indent)))
 
 function lineUnit(from: number, to: number, text: string, c: LineCtx, doc: Text, m: Metrics, first: number): Unit {
   const prefix = readPrefix(text, c)
@@ -145,11 +178,30 @@ function lineUnit(from: number, to: number, text: string, c: LineCtx, doc: Text,
     type: 'lines', kind: c.kind, len: to - from, text, info, prefix, indent, quote: c.quote, first, justify: m.justify && c.kind === 'p',
     group: c.group && { from: c.group.from - from, to: c.group.to - from },
     // Until it is measured, a guess from the average width of a character.
-    n: info.n || Math.max(1, Math.ceil(((text.length - prefix.length) * m.fontSize * 0.46) / (m.contentW - indent))),
+    n: info.n || estimate(text.length - prefix.length, indent, m),
     ready: info.n > 0, h: 0,
     lh: head ? head.line : c.kind === 'fence' ? Math.round(m.line / 2) : m.line,
     padTop: head ? head.padTop : 0,
     keepNext: !!head,
     cls: `u u-${name}` + (c.quote ? ' u-quote' : ''),
+    ...(info.inline.notes && { key }),
   }
+}
+
+/** The same line with other footnote numbers. A reference without a footnote stays as it is written. */
+export function renumber(u: Unit, numbers: number[], m: Metrics): Unit {
+  const key = `${u.key}|${numbers}`
+  let info = cache.get(key)
+  if (!info) {
+    const { marks, hides, notes } = u.info!.inline
+    const inline: Inline = { marks: marks.filter(k => k.cls !== 't-note'), hides: hides.filter(h => h.text === undefined), notes }
+    notes!.forEach(({ from, to }, i) => {
+      if (!numbers[i]) return
+      inline.marks.push({ from, to, cls: 't-note' })
+      inline.hides.push({ from, to, near: from, far: to, text: String(numbers[i]) })
+    })
+    inline.hides.sort((x, y) => x.from - y.from || x.to - y.to)
+    cache.set(key, info = { n: 0, words: u.info!.words, inline })
+  }
+  return { ...u, info, numbers, n: info.n || estimate(u.text.length - u.prefix.length, u.indent, m), ready: info.n > 0 }
 }

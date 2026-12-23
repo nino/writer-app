@@ -193,6 +193,18 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .gap-foot { bottom: calc(var(--my) + 28px + var(--my) / 2 - 8px) }
 .filler .gap-foot { bottom: calc(var(--my) / -2 - 8px) }
 
+/* Footnotes stand on the bottom margin of their page. */
+.notes { position: absolute; left: var(--mx); bottom: calc(2 * var(--my) + 28px); box-sizing: border-box; color: var(--ink); text-align: left; text-indent: 0; word-spacing: 0; white-space: normal; cursor: pointer }
+.filler .notes { left: 0; bottom: 0 }
+.sheet .notes { bottom: var(--my) }
+.notes::before { content: ''; position: absolute; left: 0; top: calc(var(--above) * .55); width: 33%; border-top: 1px solid var(--ink) }
+.note { overflow: hidden }
+.note p { margin: 0; white-space: pre-line; overflow-wrap: anywhere }
+.typo .note span { line-height: 0 }
+.typo .note .note-number { display: inline-block; width: 1.6em; font-size: .7em; vertical-align: super; text-align: left; text-indent: 0; white-space: pre }
+.box-hidden { height: 0; overflow: hidden }
+.box-note .note { color: var(--soft) }
+
 /* Where a picture will go. */
 .picture-places { pointer-events: none }
 .picture-places > * { position: absolute; border-left: 3px solid var(--blue); margin-left: -1px }
@@ -231,6 +243,7 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .t-mark { background: var(--mark) }
 .t-sub { font-size: .7em; vertical-align: sub }
 .t-sup { font-size: .7em; vertical-align: super }
+.t-note { font-size: .7em; vertical-align: super; font-weight: 400; font-style: normal }
 .t-small { font-size: .8em }
 .t-tag { color: var(--faint); font-family: 'IBM Plex Mono', monospace; font-size: .85em }
 .control, .control * { color: var(--faint); font-weight: 400; font-style: normal; text-decoration: none }

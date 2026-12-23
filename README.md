@@ -24,6 +24,7 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Paragraphs that start with a tag and contain a picture**, such as `<a><picture>…</picture></a>`, count as HTML blocks. Markdown between the tags still works.
 - **Front matter** shows its `title` as a large, centred heading and the other attributes as a table. YAML with a mistake in it shows as plain text.
 - **HTML blocks, tables, standalone images, comments and front matter** open their source in a box on top of the page. The rendered version keeps its place and height until the box closes. Escape or moving the cursor out closes it.
+- **Footnotes** (`[^label]` in the text, and a paragraph `[^label]: …` anywhere in the file) are numbered in order and stand at the foot of the page. A line moves to the next page together with its footnotes; one longer than a third of a page can be split. Clicking a footnote opens its source, and so does clicking its number with ⌘ or Ctrl. Escape goes back to the text. The toolbar button adds one. A footnote that nothing refers to is shown where it is written.
 - **Return** inserts a blank line and so starts a new paragraph. Shift-Return makes a line break (`\` at the end of the line).
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
@@ -48,6 +49,7 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/linebreak.ts` | Knuth–Plass line breaking. No DOM |
 | `src/justify.ts` | Finds the widths and possible breaks of a justified paragraph for it |
 | `src/paginate.ts` | Page breaking: widows, orphans, headings, forced breaks. No DOM |
+| `src/footnotes.ts` | Numbers the footnotes and finds the line each belongs to |
 | `src/layout.ts` | Updates the above after each change and draws the gaps between sheets |
 | `src/settle.ts` | Measures the parts far from the screen in the background |
 | `src/reveal.ts` | Hides and shows control characters, pinning line breaks to the measured ones |
@@ -89,4 +91,4 @@ The last three run TypeScript directly, which needs Node 22.18 or later. The edi
 
 - A table, image or HTML block never splits. One taller than a page is cut off at the bottom of that page.
 - A single paragraph of many thousands of words responds more slowly (25 to 50 ms per keystroke at 14,000 words), because it is redrawn as a whole.
-- Footnotes and maths are shown as plain text.
+- Maths is shown as plain text. References to footnotes inside tables and HTML are too, and a footnote itself can contain paragraphs, but no lists, code blocks or pictures.

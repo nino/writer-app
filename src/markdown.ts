@@ -1,16 +1,64 @@
 /** Reads markdown into two things the rest of the app works with:
  * blocks (one entry per source line, or per HTML block/table/image) and
  * inline marks (what to style, and which control characters to hide). */
-import { parser as base, GFM } from '@lezer/markdown'
+import { parser as base, GFM, type MarkdownConfig } from '@lezer/markdown'
 import type { Input, SyntaxNode, Tree } from '@lezer/common'
 import type { Text } from '@codemirror/state'
 
 /** One or more ordinary words, up to the start of the next one. No inline markup starts inside. */
 const PROSE = /(?:[a-zA-Z\u00c0-\u024f’]+[.,;]?[ \n](?![ \n]))+/y
+
+/** Start of a footnote’s text. */
+export const NOTE = /^ {0,3}\[\^([^\s[\]]+)\]:/
+export const noteLabel = (label: string) => label.toLowerCase()
+/** Lines that start something else, even directly after a footnote. */
+const STARTS = /^ {0,3}(?:#{1,6}(?:\s|$)|>|```|~~~|[-*+]\s|\d{1,9}[.)]\s|<[a-z!/?]|\||\\(?:newpage|pagebreak)\s*$|([-*_])(?:\s*\1){2,}\s*$|\[\^[^\s[\]]+\]:)/i
+
+/** `[^label]` in the text, and `[^label]: …` at the top level of the document. Further paragraphs of a footnote are indented. */
+const Footnotes: MarkdownConfig = {
+  defineNodes: ['FootnoteReference', 'FootnoteLabel', { name: 'FootnoteDefinition', block: true }],
+  parseInline: [{
+    name: 'FootnoteReference', before: 'Link',
+    parse(cx, next, pos) {
+      if (next !== 91 || cx.char(pos + 1) !== 94) return -1
+      const m = /^\[\^[^\s[\]]+\]/.exec(cx.slice(pos, cx.end))
+      return m ? cx.addElement(cx.elt('FootnoteReference', pos, pos + m[0].length)) : -1
+    },
+  }],
+  parseBlock: [{
+    name: 'FootnoteDefinition',
+    endLeaf: (cx, line) => cx.depth === 1 && NOTE.test(line.text),
+    parse(cx, line) {
+      const m = cx.depth === 1 && NOTE.exec(line.text)
+      if (!m) return false
+      const from = cx.lineStart + line.text.indexOf('['), body = cx.lineStart + m[0].length
+      const parts = [cx.elt('FootnoteLabel', from, body)]
+      let start = body, text = line.text.slice(m[0].length), end = cx.lineStart + line.text.length, blank = false
+      const paragraph = () => {
+        const a = start + text.length - text.trimStart().length, s = text.trim()
+        if (s) parts.push(cx.elt('Paragraph', a, a + s.length, cx.parser.parseInline(s, a)))
+        text = ''
+      }
+      while (cx.nextLine()) {
+        const t = line.text
+        if (!/\S/.test(t)) { paragraph(); blank = true; continue }
+        if (blank ? !/^(?: {4}|\t)/.test(t) : STARTS.test(t)) break
+        if (text) text += '\n' + t
+        else { start = cx.lineStart; text = t }
+        end = cx.lineStart + t.length
+        blank = false
+      }
+      paragraph()
+      cx.addElement(cx.elt('FootnoteDefinition', from, end, parts))
+      return true
+    },
+  }],
+}
+
 /** The parser as it comes, which tries every kind of markup at every character. */
-export const plainParser = base.configure([GFM])
+export const plainParser = base.configure([GFM, Footnotes])
 /** The same, but passing over ordinary words at once. */
-export const parser = base.configure([GFM, {
+export const parser = base.configure([GFM, Footnotes, {
   parseInline: [{
     name: 'Prose', before: 'Escape',
     parse(cx, _next, pos) {
@@ -20,7 +68,7 @@ export const parser = base.configure([GFM, {
   }],
 }])
 
-export type BoxType = 'html' | 'table' | 'image' | 'comment' | 'front matter' | 'page break'
+export type BoxType = 'html' | 'table' | 'image' | 'comment' | 'front matter' | 'page break' | 'footnote'
 
 export interface LineCtx {
   kind: 'p' | 'h' | 'code' | 'fence' | 'hr' | 'dim'
@@ -165,6 +213,8 @@ export function readStructure(blocks: readonly Block[], doc: Text): Structure {
       box(PAGE_BREAK.test(doc.sliceString(from, to)) ? 'page break' : 'comment')
     } else if (name === 'HTMLBlock' || name === 'ProcessingInstructionBlock') {
       box('html')
+    } else if (name === 'FootnoteDefinition') {
+      box('footnote')
     } else if (name === 'LinkReference') {
       fill(from, to, { ...ctx, kind: 'dim' })
     }
@@ -239,8 +289,8 @@ export function readPrefix(text: string, c: LineCtx): Prefix {
 
 export interface Mark { from: number; to: number; cls: string; href?: string }
 /** A range that is hidden unless the cursor touches [near, far]. */
-export interface Hide { from: number; to: number; near: number; far: number }
-export interface Inline { marks: Mark[]; hides: Hide[] }
+export interface Hide { from: number; to: number; near: number; far: number; /** Shown in its place. */ text?: string }
+export interface Inline { marks: Mark[]; hides: Hide[]; /** References to footnotes. */ notes?: { from: number; to: number; label: string }[] }
 
 const TAGS: Record<string, string> = {
   u: 't-u', ins: 't-u', s: 't-del', del: 't-del', strike: 't-del', b: 't-strong', strong: 't-strong',
@@ -261,6 +311,7 @@ export function readInline(tree: Tree, slice: (from: number, to: number) => stri
     if (a < b) hides.push({ from: a - delta, to: b - delta, near: near - delta, far: far - delta })
   }
   const open: { tag: string; from: number; to: number }[] = []
+  const notes: NonNullable<Inline['notes']> = []
 
   tree.iterate({
     from, to,
@@ -307,6 +358,9 @@ export function readInline(tree: Tree, slice: (from: number, to: number) => stri
           if (p.name === 'Autolink') hide(a, b, p.from, p.to)
           break
         }
+        case 'FootnoteReference':
+          if (a >= from && b <= to) notes.push({ from: a - delta, to: b - delta, label: noteLabel(slice(a + 2, b - 1)) })
+          return false
         case 'Escape': hide(a, a + 1, a, b); break
         case 'HardBreak': if (slice(a, a + 1) === '\\') hide(a, a + 1, a, a + 1); break
         case 'Comment': hide(a, b, a, b); break
@@ -333,8 +387,8 @@ export function readInline(tree: Tree, slice: (from: number, to: number) => stri
   })
   for (const o of open) mark(o.from, o.to, 't-tag')
   hides.sort((x, y) => x.from - y.from || x.to - y.to)
-  return { marks, hides }
+  return notes.length ? { marks, hides, notes } : { marks, hides }
 }
 
 export const countWords = (s: string) =>
-  s.replace(/\]\([^)]*\)|https?:\/\/\S+|<[^>]*>/g, ' ').match(/[\p{L}\p{N}]+(?:['’\-.][\p{L}\p{N}]+)*/gu)?.length ?? 0
+  s.replace(/\[\^[^\s[\]]+\]:?|\]\([^)]*\)|https?:\/\/\S+|<[^>]*>/g, ' ').match(/[\p{L}\p{N}]+(?:['’\-.][\p{L}\p{N}]+)*/gu)?.length ?? 0

@@ -46,6 +46,54 @@ describe('paginate', () => {
     expect(at([p(2), block(0, { breakAfter: true }), sep, p(2)])).toEqual([[3, 0]])
     expect(at([p(2), block(0, { breakAfter: true })])).toEqual([])
   })
+  describe('with footnotes', () => {
+    const at = (all: Record<number, [line: number, n: number][]>) => {
+      let id = 0
+      return { lh: 8, sep: 4, at: new Map(Object.entries(all).map(([i, v]) => [+i, v.map(([line, n]) => ({ id: ++id, line, n }))])) }
+    }
+    it('makes room for them', () => {
+      // 9 lines would fit without the note, which takes 12.
+      expect(paginate([p(5), p(9)], 100, at({ 0: [[1, 1]] }))).toEqual({ breaks: [{ index: 1, line: 3, y: 80, foot: [{ id: 1, from: 0, to: 1 }] }], endY: 60 })
+    })
+    it('moves a line to the page where its note fits', () => {
+      const r = paginate([p(8), p(6)], 100, at({ 1: [[1, 2]] }))
+      expect(r.breaks).toEqual([{ index: 1, line: 0, y: 80 }])
+      expect(r.endFoot).toEqual([{ id: 1, from: 0, to: 2 }])
+    })
+    it('continues a long one on the next page', () => {
+      const r = paginate([p(6), p(4)], 100, at({ 0: [[5, 10]] }))
+      expect(r.breaks).toEqual([{ index: 1, line: 0, y: 60, foot: [{ id: 1, from: 0, to: 4 }] }])
+      expect(r.endFoot).toEqual([{ id: 1, from: 4, to: 10 }])
+    })
+    it('adds pages for the rest after the end', () => {
+      const r = paginate([p(8)], 100, at({ 0: [[0, 30]] }))
+      const lines = [...r.breaks.flatMap(b => b.foot ?? []), ...r.endFoot!]
+      expect(lines.reduce((n, l) => n + l.to - l.from, 0)).toBe(30)
+      expect(r.breaks.at(-1)!.index).toBe(1)
+    })
+    it('takes them along with a heading that moves', () => {
+      const r = paginate([p(7), p(1, { keepNext: true }), p(6)], 100, at({ 1: [[0, 1]] }))
+      expect(r.breaks).toEqual([{ index: 1, line: 0, y: 70 }])
+      expect(r.endFoot).toEqual([{ id: 1, from: 0, to: 1 }])
+    })
+    it('places every line once, in order, and never above the limit', () => {
+      let s = 5
+      const rnd = (n: number) => { s = (s * 1664525 + 1013904223) >>> 0; return Math.floor((s / 2 ** 32) * n) }
+      for (let run = 0; run < 3000; run++) {
+        const flows = Array.from({ length: 1 + rnd(12) }, () => rnd(5) ? p(1 + rnd(14), { keepNext: !rnd(5) }) : rnd(2) ? block(rnd(100)) : sep)
+        const notes: Record<number, [number, number][]> = {}
+        let want = 0
+        flows.forEach((f, i) => { if (f.type === 'lines') for (let line = 0; line < f.n; line++) if (!rnd(6)) { const n = 1 + rnd(rnd(8) ? 3 : 30); (notes[i] ??= []).push([line, n]); want += n } })
+        const height = 30 + rnd(120), all = at(notes)
+        const r = paginate(flows, height, all)
+        const pages = [...r.breaks.map(b => ({ y: b.y, foot: b.foot ?? [] })), { y: r.endY, foot: r.endFoot ?? [] }]
+        const seen = pages.flatMap(g => g.foot.flatMap(f => Array.from({ length: f.to - f.from }, (_, k) => f.id * 100 + f.from + k)))
+        expect(seen).toHaveLength(want)
+        expect(seen).toEqual([...seen].sort((a, b) => a - b))
+        if (height > 60) for (const g of pages) if (g.foot.length) expect(g.foot.reduce((h, f) => h + (f.to - f.from) * 8, 4)).toBeLessThanOrEqual(height)
+      }
+    })
+  })
   it('survives lines taller than the page', () => {
     expect(at([p(3, { lh: 150 })])).toEqual([[0, 1], [0, 2]])
   })

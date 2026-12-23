@@ -5,13 +5,14 @@
  * only the blocks that changed are read and measured again. When a lot changes
  * at once, the text near the reader is measured immediately and the rest
  * is estimated, until `settle.ts` has measured it in the background. */
-import { StateField, StateEffect, EditorSelection, EditorState, type ChangeDesc, type Range, type Transaction } from '@codemirror/state'
+import { Annotation, StateField, StateEffect, EditorSelection, EditorState, type ChangeDesc, type Range, type Transaction } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view'
 import { TreeFragment } from '@lezer/common'
 import { computeMetrics, DEFAULTS, type Metrics } from './settings'
 import { parser, frontMatter, topBlocks, DocInput, type Block, type Span } from './markdown'
-import { paginate, type PageBreak } from './paginate'
-import { readUnits, clearInfo, type Unit, type OpenBox } from './units'
+import { paginate, type PageBreak, type Part } from './paginate'
+import { readUnits, clearInfo, isNote, type Box, type Unit, type OpenBox } from './units'
+import { numberNotes, noteLines, sizeNote, noteHTML, footHTML } from './footnotes'
 import { boxKey, clearBoxes, renderBoxes, renderedBox } from './boxes'
 import { measureLines, measureBreaks, measureEdited, lineBreaks, guessBreak } from './measure'
 import { unitStyle } from './render'
@@ -57,10 +58,16 @@ export interface Layout {
   /** Document positions of the breaks. */
   breakPos: readonly number[]
   endY: number
+  /** The footnotes on the last page. */
+  endFoot?: readonly Part[]
+  /** The footnotes in order of their numbers: which unit has the text, and which the first reference. */
+  notes: readonly { i: number; ref: number; box: Box }[]
+  /** Which footnotes belong to which line, as text. */
+  noteKey: string
   words: number
   /** How many units have an estimated height. */
   pending: number
-  /** How many breaks fall inside a paragraph at an estimated position. */
+  /** How many breaks or footnotes are in a paragraph at an estimated position. */
   loose: number
   /** Line styles and boxes. */
   lines: DecorationSet
@@ -108,6 +115,7 @@ export const isMeasured = (u: Unit) => u.box ? !!renderedBox(u) : !u.info || u.i
 const finished = (u: Unit): Unit => {
   if (!u.box) return { ...u, n: u.info!.n, ready: true }
   const { html, h } = renderedBox(u)!
+  if (isNote(u)) return sizeNote({ ...u, box: { ...u.box, html, lines: Math.max(1, Math.round(h / metrics.note.line)) }, ready: true }, metrics)
   return { ...u, box: { type: u.box.type, html }, h, ready: true }
 }
 
@@ -163,7 +171,10 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
   const edit = old && tr ? editOf(tr.changes, old.masked, masked) : null
   let blocks = old?.blocks ?? [], fragments = old?.fragments ?? []
   if (!old || edit) {
-    const tree = parser.parse(new DocInput(doc, masked), edit ? TreeFragment.applyChanges(fragments, [edit]) : [])
+    // Indented text joins the footnote before it, however many blank lines are in between. So that one is always parsed again.
+    const prev = edit && blocks.findLast(b => b.from < edit.fromA), end = prev?.tree.type.name === 'FootnoteDefinition' ? prev.from + prev.tree.length : Infinity
+    const unread = edit && end < edit.fromA ? { ...edit, fromA: end, fromB: edit.fromB - (edit.fromA - end) } : edit
+    const tree = parser.parse(new DocInput(doc, masked), unread ? TreeFragment.applyChanges(fragments, [unread]) : [])
     blocks = topBlocks(tree)
     fragments = TreeFragment.addTree(tree)
   }
@@ -171,9 +182,9 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
   // Read the lines around the change into units, and keep the others.
   let units: Unit[], starts: Int32Array, words: number
   let lo = 0, hi: number, oldHi = 0, shift = 0
-  const count = (us: readonly Unit[], a: number, b: number) => { let n = 0; for (let i = a; i < b; i++) n += us[i].info?.words ?? 0; return n }
+  const count = (us: readonly Unit[], a: number, b: number) => { let n = 0; for (let i = a; i < b; i++) n += us[i].info?.words ?? us[i].words ?? 0; return n }
   if (restyled || !old) {
-    units = readUnits(doc, blocks, 0, doc.length, undefined, { open, front: shown }, metrics)
+    units = readUnits(doc, blocks, 0, doc.length, [], { open, front: shown }, metrics)
     hi = units.length
     starts = positions(units, 0, units.length, 0, new Int32Array(units.length + 1))
     words = count(units, 0, hi)
@@ -192,12 +203,15 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
     }
     // One block past the change is read as well, because its indent depends on what is before it.
     if (b) b--
+    // And past footnotes, which count as if they were not there.
+    const hidden = (x: Block, y: Block) => x.tree.type.name === 'FootnoteDefinition' || (open?.box.type === 'footnote' && open.from > x.from && open.from < y.from)
+    while (b && hidden(blocks[blocks.length - 1 - b], blocks[blocks.length - b])) b--
     const from = a ? lastLine(state, blocks[a - 1]) + 1 : 0
     const to = b ? lastLine(state, blocks[blocks.length - 1 - b]) : doc.length
     if (from > doc.length) return build(state, null, null) // cannot happen: a change lies after `from`
     lo = from ? indexAt(old.starts, from) : 0
     oldHi = to < doc.length ? indexAt(old.starts, to + 1 - shift) : old.units.length
-    const fresh = readUnits(doc, blocks.slice(a, blocks.length - b), from, to, old.units[lo - 1], { open, front: shown }, metrics)
+    const fresh = readUnits(doc, blocks.slice(a, blocks.length - b), from, to, old.units.slice(Math.max(0, lo - 40), lo), { open, front: shown }, metrics)
     units = old.units.slice(0, lo).concat(fresh, old.units.slice(oldHi))
     hi = lo + fresh.length
     starts = new Int32Array(units.length + 1)
@@ -217,6 +231,7 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
     refill = true
     units.forEach((u, i) => { if (u.box && (!open || starts[i] !== open.from) && e.value.has(boxKey(u))) units[i] = { ...u, ready: false } })
   }
+  const { at, first, changed } = numberNotes(units, metrics)
   const nearest = indexAt(starts, edit ? edit.toB : seen.from)
   if (edit && !restyled) {
     // The first and the last changed paragraph are likely to be edited versions of what was there.
@@ -224,16 +239,24 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
     if (hi - lo === oldHi - lo) for (let i = lo; i < hi; i++) measureEdited(units[i], old!.units[i])
   }
   let filled = fill(units, lo, hi, nearest)
+  if (changed.length) filled = filled.concat(changed, fill(units, Math.min(...changed), Math.max(...changed) + 1, nearest))
   if (refill) filled = filled.concat(fill(units, 0, units.length, nearest))
   let pending = 0
   for (const u of units) if (!u.ready) pending++
 
   // Break into pages, unless the change had no effect on any height.
-  let breaks: readonly PageBreak[], endY: number
+  let breaks: readonly PageBreak[], endY: number, endFoot: readonly Part[] | undefined
+  const { lines: onLines, loose: unsure } = noteLines(units, { at, first, changed }, nearest)
+  const noteKey = JSON.stringify([...onLines])
+  const notes = at.map(i => ({ i, ref: 0, box: units[i].box! }))
+  for (const f of first) for (const n of f.notes) notes[n.id - 1].ref = f.i
+  const sameNotes = !!old && notes.length === old.notes.length && notes.every((n, i) => n.box.html === old.notes[i].box.html)
   let steady = !!old && !restyled && !refill && hi - lo === oldHi - lo
   for (let i = lo; steady && i < hi; i++) steady = sameFlow(units[i], old!.units[i])
-  if (steady) ({ breaks, endY } = old!)
-  else ({ breaks, endY } = paginate(units, metrics.contentH))
+  for (const i of changed) steady &&= sameFlow(units[i], old!.units[i])
+  steady &&= noteKey === old!.noteKey
+  if (steady) ({ breaks, endY, endFoot } = old!)
+  else ({ breaks, endY, endFoot } = paginate(units, metrics.contentH, notes.length ? { at: onLines, lh: metrics.note.line, sep: metrics.note.sep } : undefined))
 
   // Find the places of the breaks in the text.
   const split: Unit[] = []
@@ -246,7 +269,7 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
     return (sum += 3 + u.text.length / 150) < AT_ONCE / 3
   })
   measureBreaks(split)
-  let loose = 0
+  let loose = unsure
   const breakPos = breaks.map(b => {
     const u = units[b.index], from = starts[b.index]
     if (!b.line) return from
@@ -265,10 +288,11 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
     for (const i of filled) if (units[i].box && (i < lo || i >= hi)) lines = lines.update({ filterFrom: starts[i], filterTo: starts[i], filter: () => false, add: [draw(units[i], starts[i])] })
   }
   let gaps: DecorationSet
-  if (steady && breaks.every((_, i) => breakPos[i] === tr!.changes.mapPos(old!.breakPos[i], -1))) gaps = old!.gaps.map(tr!.changes)
-  else gaps = drawGaps(units, breaks, breakPos, endY, doc.length)
+  // A page with nothing but the rest of a footnote starts past the end.
+  if (steady && sameNotes && breaks.at(-1)?.index !== units.length && breaks.every((_, i) => breakPos[i] === tr!.changes.mapPos(old!.breakPos[i], -1))) gaps = old!.gaps.map(tr!.changes)
+  else gaps = drawGaps(units, breaks, breakPos, endY, endFoot, notes.map(n => n.box), doc.length)
 
-  return { blocks, fragments, masked, units, starts, breaks, breakPos, endY, words, pending, loose, lines, gaps }
+  return { blocks, fragments, masked, units, starts, breaks, breakPos, endY, endFoot, notes, noteKey, words, pending, loose, lines, gaps }
 }
 
 function positions(units: readonly Unit[], lo: number, hi: number, at: number, into: Int32Array) {
@@ -303,30 +327,30 @@ export function pageOf(l: Layout, pos: number): number {
 // ---- drawing
 
 class Gap extends WidgetType {
-  constructor(readonly height: number, readonly page: number, readonly indent: number, readonly block: boolean, readonly m = metrics) { super() }
-  eq(o: Gap) { return o.height === this.height && o.page === this.page && o.indent === this.indent && o.block === this.block && o.m === this.m }
+  constructor(readonly height: number, readonly page: number, readonly indent: number, readonly block: boolean, readonly notes: string, readonly m = metrics) { super() }
+  eq(o: Gap) { return o.notes === this.notes && o.height === this.height && o.page === this.page && o.indent === this.indent && o.block === this.block && o.m === this.m }
   get estimatedHeight() { return this.height }
   toDOM() {
     const el = document.createElement(this.block ? 'div' : 'span')
     el.className = 'gap'
     el.style.cssText = `height:${this.height}px;margin-left:${-this.m.marginX - this.indent}px`
     el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = `<span class="gap-foot">${this.page}</span><span class="gap-desk"></span>`
+    el.innerHTML = `${this.notes}<span class="gap-foot">${this.page}</span><span class="gap-desk"></span>`
     return el
   }
   ignoreEvent() { return false }
 }
 
 class Filler extends WidgetType {
-  constructor(readonly height: number, readonly page: number) { super() }
-  eq(o: Filler) { return o.height === this.height && o.page === this.page }
+  constructor(readonly height: number, readonly page: number, readonly notes: string) { super() }
+  eq(o: Filler) { return o.notes === this.notes && o.height === this.height && o.page === this.page }
   get estimatedHeight() { return this.height }
   toDOM() {
     const el = document.createElement('div')
     el.className = 'filler'
     el.style.height = `${this.height}px`
     el.setAttribute('aria-hidden', 'true')
-    el.innerHTML = `<span class="gap-foot">${this.page}</span>`
+    el.innerHTML = `${this.notes}<span class="gap-foot">${this.page}</span>`
     return el
   }
   ignoreEvent() { return false }
@@ -341,10 +365,11 @@ class BoxWidget extends WidgetType {
     el.className = 'box' + (this.h ? '' : ' box-ghost')
     el.style.height = `${this.h}px`
     if (this.h) el.innerHTML = `<div class="box-content">${this.html}</div>`
-    else {
+    if (this.type === 'footnote') el.className = this.h ? 'box box-ghost box-note' : 'box-hidden'
+    if (!this.h || this.type === 'footnote') {
       const tag = document.createElement('span')
       tag.className = 'ghost-tag'
-      tag.textContent = this.type
+      tag.textContent = this.type === 'footnote' ? 'unused footnote' : this.type
       el.append(tag)
     }
     return el
@@ -352,10 +377,13 @@ class BoxWidget extends WidgetType {
   ignoreEvent() { return false }
 }
 
+/** What a box shows in its place in the text. */
+export const boxHTML = (u: Unit) => !isNote(u) ? u.box!.html : u.number ? '' : `<div class="note" style="padding-top:${metrics.sep}px">${noteHTML(u.box!.html, '')}</div>`
+
 const lineStyles = new Map<string, Decoration>()
 function draw(u: Unit, from: number): Range<Decoration> {
   if (u.box) {
-    const widget = new BoxWidget(u.box.type, u.box.html, u.h)
+    const widget = new BoxWidget(u.box.type, boxHTML(u), u.h)
     return u.len
       ? Decoration.replace({ widget, block: true }).range(from, from + u.len)
       : Decoration.widget({ widget, block: true, side: -1 }).range(from)
@@ -367,16 +395,16 @@ function draw(u: Unit, from: number): Range<Decoration> {
 }
 
 const topLine = Decoration.line({ class: 'u-top' })
-function drawGaps(units: readonly Unit[], breaks: readonly PageBreak[], breakPos: readonly number[], endY: number, length: number): DecorationSet {
+function drawGaps(units: readonly Unit[], breaks: readonly PageBreak[], breakPos: readonly number[], endY: number, endFoot: readonly Part[] | undefined, notes: readonly Box[], length: number): DecorationSet {
   const out: Range<Decoration>[] = []
   if (units.length && !units[0].box) out.push(topLine.range(0))
   breaks.forEach((b, i) => {
     const u = units[b.index], block = !b.line
     const height = metrics.contentH - b.y + 2 * metrics.marginY + metrics.desk
-    out.push(Decoration.widget({ widget: new Gap(height, i + 1, block ? 0 : u.indent, block), block, side: block ? -2 : -1 }).range(breakPos[i]))
-    if (block && !u.box) out.push(topLine.range(breakPos[i]))
+    out.push(Decoration.widget({ widget: new Gap(height, i + 1, block ? 0 : u.indent, block, footHTML(b.foot, notes, metrics)), block, side: !u ? 9 : block ? -2 : -1 }).range(Math.min(breakPos[i], length)))
+    if (block && u && !u.box) out.push(topLine.range(breakPos[i]))
   })
-  out.push(Decoration.widget({ widget: new Filler(Math.max(0, metrics.contentH - endY), breaks.length + 1), block: true, side: 10 }).range(length))
+  out.push(Decoration.widget({ widget: new Filler(Math.max(0, metrics.contentH - endY), breaks.length + 1, footHTML(endFoot, notes, metrics)), block: true, side: 10 }).range(length))
   return Decoration.set(out, true)
 }
 
@@ -385,14 +413,26 @@ function drawGaps(units: readonly Unit[], breaks: readonly PageBreak[], breakPos
 export function skipSeparator(state: EditorState, pos: number, forward: boolean): number {
   const l = state.field(layoutField)
   const { u, i } = place(l, unitIndexAt(l, pos))
-  if (u.kind !== 'sep' && u.kind !== 'tail') return pos
-  return forward && u.kind === 'sep' && l.units[i + 1] ? l.starts[i + 1] : i > 0 ? l.starts[i] - 1 : pos
+  const blank = u.kind === 'sep' || u.kind === 'tail'
+  if (!blank && !u.number) return pos
+  const to = !blank ? pos : forward && u.kind === 'sep' && l.units[i + 1] ? l.starts[i + 1] : i > 0 ? l.starts[i] - 1 : pos
+  if (!l.units[unitIndexAt(l, to)].number) return to
+  // Footnotes are edited at the foot of the page, so the cursor passes over their place in the text.
+  const look = (d: 1 | -1) => {
+    let j = i
+    while (l.units[j] && (l.units[j].number || l.units[j].kind === 'sep' || l.units[j].kind === 'tail')) j += d
+    return l.units[j] && (d > 0 ? l.starts[j] : l.starts[j] + l.units[j].len)
+  }
+  return (forward ? look(1) ?? look(-1) : look(-1) ?? look(1)) ?? to
 }
+
+/** Marks a selection that is meant to be inside a footnote. */
+export const intoNote = Annotation.define<boolean>()
 
 export const separators = [
   EditorState.transactionFilter.of(tr => {
     if (!tr.selection || tr.docChanged || tr.newSelection.ranges.length > 1 || !tr.newSelection.main.empty) return tr
-    if (tr.effects.some(e => e.is(setOpenBox))) return tr
+    if (tr.effects.some(e => e.is(setOpenBox)) || tr.annotation(intoNote) || tr.startState.field(openBox)) return tr
     const { head } = tr.newSelection.main
     const old = tr.startState.selection.main.head
     const to = skipSeparator(tr.startState, head, old < head)

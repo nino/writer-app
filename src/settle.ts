@@ -5,6 +5,7 @@ import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view'
 import { layoutField, measured, setSeen, unitIndexAt, outward, isMeasured, cost, getMetrics, type Layout } from './layout'
 import { measureLines, measureBreaks } from './measure'
 import { renderBoxes } from './boxes'
+import { needsBreaks } from './footnotes'
 import type { Unit } from './units'
 
 /** Longest time in ms to keep the browser from doing anything else. */
@@ -33,6 +34,13 @@ function next(l: Layout, near: number, most: number): { units: Unit[]; breaks: U
     if (!b.line || u.info!.breaks) continue
     breaks.push(u)
     if ((sum += 3 * cost(u)) >= most) break
+  }
+  if (!l.pending && l.loose) for (const { ref } of l.notes) {
+    if (sum >= most) break
+    const u = l.units[ref]
+    if (!needsBreaks(u)) continue
+    breaks.push(u)
+    sum += 3 * cost(u)
   }
   return { units, breaks }
 }

@@ -3,7 +3,7 @@
 import type { Unit } from './units'
 import { getMetrics } from './layout'
 import { justify, setFontSheet } from './justify'
-import { renderLine, unitStyle, visibleRuns } from './render'
+import { renderLine, runLength, unitStyle, visibleRuns } from './render'
 
 let sheet: HTMLElement
 export const setSheet = (el: HTMLElement) => { sheet = el; setFontSheet(el) }
@@ -75,7 +75,7 @@ export function measureEdited(u: Unit, old: Unit) {
   // The styles must have moved along with the text, or lines elsewhere may break differently.
   const oldEnd = a.length - tail
   const moved = (p: number, start: boolean) => p < head || (p === head && start && p < oldEnd) ? p : p >= oldEnd ? p + shift : NaN
-  const same = (x: { from: number; to: number; cls?: string }, y: typeof x) => moved(x.from, true) === y.from && moved(x.to, false) === y.to && x.cls === y.cls
+  const same = (x: { from: number; to: number; cls?: string; text?: string }, y: typeof x) => moved(x.from, true) === y.from && moved(x.to, false) === y.to && x.cls === y.cls && x.text === y.text
   for (const k of ['marks', 'hides'] as const) {
     const x = was.inline[k], y = info.inline[k]
     if (x.length !== y.length || !x.every((m, i) => same(m, y[i]))) return
@@ -158,8 +158,9 @@ function readBreaks(u: Unit, el: HTMLElement, from: number, to: number): { break
   const runs = visibleRuns(u.info!.inline, from, to)
   let run = 0, passed = 0
   const after = (i: number) => {
-    while (run < runs.length && i - passed >= runs[run].to - runs[run].from) { passed += runs[run].to - runs[run].from; run++ }
-    return run < runs.length ? runs[run].from + i - passed + 1 : to
+    while (run < runs.length && i - passed >= runLength(runs[run])) passed += runLength(runs[run++])
+    if (run === runs.length) return to
+    return runs[run].text === undefined ? runs[run].from + i - passed + 1 : runs[run].to
   }
 
   const breaks: number[] = []

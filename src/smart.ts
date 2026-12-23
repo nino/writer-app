@@ -20,14 +20,19 @@ export function convert(view: EditorView, how: typeof smarten): number {
 
 /** Whether text typed at `pos` is prose. */
 function isProse(state: EditorState, pos: number): boolean {
-  if (state.field(openBox)) return false
+  if (state.field(openBox, false)) return false
+  // The source of a footnote has an editor without pages.
+  if (!state.field(layoutField, false)) return !unfinished(state.sliceDoc(state.doc.lineAt(pos).from, pos))
   const { u, from } = unitAt(state, pos)
   if (u.box || u.kind === 'code' || u.kind === 'fence') return false
   const at = pos - from, before = u.text.slice(0, at)
   if (u.info?.inline.marks.some(m => m.cls === 't-code' && m.from < at && m.to >= at)) return false
-  // Inside a tag, a comment, a link address or code that is not finished yet.
-  return !/<[a-z!/][^>]*$/i.test(before) && !/\]\([^)\s]*$/.test(before) && !/https?:\S*$/.test(before) && (before.match(/`/g)?.length ?? 0) % 2 === 0
+  return !unfinished(before)
 }
+
+/** Whether the text ends inside a tag, a comment, a link address, a footnote’s label or code. */
+const unfinished = (before: string) =>
+  /<[a-z!/][^>]*$/i.test(before) || /\]\([^)\s]*$/.test(before) || /\[\^[^\s\]]*$/.test(before) || /https?:\S*$/.test(before) || (before.match(/`/g)?.length ?? 0) % 2 === 1
 
 let enabled = true
 export const setSmart = (on: boolean) => { enabled = on }

@@ -74,8 +74,9 @@ function split(u: Unit, lang: string): Broken | null {
   const end = text.trimEnd().length
   const letter = (i: number | undefined) => i !== undefined && /\p{L}/u.test(text[i] ?? '')
   let x = 0, spaces = 0, open = false
-  for (const [i, { from, to, marks }] of parts.entries()) {
+  for (const [i, { from, to, marks, text: shown }] of parts.entries()) {
     const width = widthsOf(fontOf(marks.map(m => m.cls).join(' ')))
+    if (shown !== undefined) { x += width(shown); open = false; continue }
     for (const { 0: part, index } of text.slice(from, to).matchAll(/ +|[^ ]+/g)) {
       const at = from + index
       if (part[0] === ' ') {

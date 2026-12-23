@@ -6,7 +6,9 @@ import type { Metrics } from './settings'
 import { parser, readInline, type BoxType } from './markdown'
 import { renderInline } from './render'
 import { frontMatterHTML } from './frontmatter'
-import type { Unit } from './units'
+import { isNote, type Unit } from './units'
+import { hyphenPoints } from './hyphenate'
+import { noteHTML } from './footnotes'
 
 /** Elements are put together in here, because pictures in the page itself start loading as soon as they exist. */
 const scrap = document.implementation.createHTMLDocument()
@@ -75,16 +77,37 @@ export function renderBoxes(units: readonly Unit[], m: Metrics) {
   for (const u of units) {
     const key = boxKey(u)
     if (cache.has(key) || todo.has(key)) continue
-    const html = render(u.box!.type, u.text, key)
+    const html = isNote(u) ? noteText(u.text, m) : render(u.box!.type, u.text, key)
     const el = scrap.createElement('div')
-    el.className = 'box-content'
-    el.innerHTML = html
+    el.className = isNote(u) ? 'note' : 'box-content'
+    el.innerHTML = isNote(u) ? noteHTML(html, '') : html
     todo.set(key, { html, el })
   }
   if (!todo.size) return
   sheet.append(...[...todo.values()].map(t => t.el))
-  for (const [key, { html, el }] of todo) cache.set(key, { html, h: html ? Math.min(Math.ceil(el.getBoundingClientRect().height), m.contentH) : 0 })
+  for (const [key, { html, el }] of todo) {
+    const h = Math.ceil(el.getBoundingClientRect().height)
+    // A footnote can continue on the next page, anything else is cut off.
+    cache.set(key, { html, h: el.className === 'note' ? h : html ? Math.min(h, m.contentH) : 0 })
+  }
   sheet.replaceChildren()
+}
+
+/** The text of a footnote, without its number. */
+function noteText(source: string, m: Metrics): string {
+  const tree = parser.parse(source), slice = (a: number, b: number) => source.slice(a, b)
+  const html = (tree.topNode.firstChild?.getChildren('Paragraph') ?? [])
+    .map(p => renderInline(source, readInline(tree, slice, p.from, p.to), p.from, p.to)).join('</p><p>')
+  if (!m.justify || m.hyphens === 'none') return html
+  // The browser breaks these lines, but has to be told where words can be hyphenated.
+  let code = false
+  return html.replace(/(<[^>]*>)|[^<\s]+/g, (word, tag) => {
+    if (tag) { code = /t-code|t-tag/.test(tag); return tag }
+    if (code) return word
+    let out = '', at = 0
+    for (const p of hyphenPoints(word, m.hyphens)) { out += word.slice(at, p) + '\u00ad'; at = p }
+    return out + word.slice(at)
+  })
 }
 
 function render(type: BoxType, source: string, key: string): string {

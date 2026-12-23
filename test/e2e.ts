@@ -590,22 +590,24 @@ test('publishing markup for pictures shows as pictures', `---\ntitle: "A post"\n
   ok((await h.page.locator('.box', { hasText: '17 Aug' }).innerHTML()).includes('<strong>2026</strong>'), 'markdown around the tags counts')
 })
 
-const SNIPPETS = ['a', ' ', '\n', '\n\n', '*', '**', '`', '# ', '- ', '> ', '1. ', '    ', '```\n', '---\n', '---\ntitle: x\n---\n', '<div>', '</div>\n', '<!-- pagebreak -->\n\n', '| a | b |\n|---|---|\n| c | d |\n', '![x](missing.png)', 'word '.repeat(60), '\n\nNew paragraph.\n\n', '\\', '[', '](x)', '<img src="a.png" width="80" height="40">']
+const SNIPPETS = ['a', ' ', '\n', '\n\n', '*', '**', '`', '# ', '- ', '> ', '1. ', '    ', '```\n', '---\n', '---\ntitle: x\n---\n', '<div>', '</div>\n', '<!-- pagebreak -->\n\n', '| a | b |\n|---|---|\n| c | d |\n', '![x](missing.png)', 'word '.repeat(60), '\n\nNew paragraph.\n\n', '\\', '[', '](x)', '<img src="a.png" width="80" height="40">', '[^1]', '[^2]', '\n\n[^1]: A note with some words.\n\n', '\n\n[^2]: ', '[^b]: x\n']
 const ONE = documents['one paragraph']()
-for (const seed of [1, 2, 3, 4, 5, 6]) {
-  test(`after random edits the layout equals a new one (${seed})`, seed > 4 ? ONE.slice(0, 15_000) : seed % 2 ? LONG.slice(0, 9000) + '\n\n' + HTML : documents.formatted().slice(0, 12_000), async h => {
+const NOTED = LONG.replace('lazy dog', 'lazy dog[^dog]').replace('P3 The', 'P3 The[^c]').replace(/(P20 .*?naturally\.)/, '$1[^late]')
+  .replace('\n\nP2 ', '\n\n[^dog]: The *dog* is “lazy”.\n\nP2 ') + '\n\n[^late]: ' + S.repeat(3) + '\n\n[^c]: Second.\n\n[^none]: Nobody asks.'
+for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+  test(`after random edits the layout equals a new one (${seed})`, seed > 6 ? NOTED + '\n\nMore.[^1] And.[^2]\n\n[^1]: ' + 'long note '.repeat(700) : seed > 4 ? ONE.slice(0, 15_000) : seed % 2 ? LONG.slice(0, 9000) + '\n\n' + HTML : documents.formatted().slice(0, 12_000), async h => {
     const bad = await h.page.evaluate(async ([seed, all]) => {
       let snippets = all
       const { view } = foolscap
       let r = seed * 7919
       const random = (n: number) => { r = (r * 1664525 + 1013904223) >>> 0; return Math.floor((r / 2 ** 32) * n) }
-      if (seed > 2 && seed < 6) for (const [id, v] of [['paragraphs', 'indent'], ['justify', 'true']]) {
+      if ((seed > 2 && seed < 6) || seed === 8) for (const [id, v] of [['paragraphs', 'indent'], ['justify', 'true']]) {
         const e = document.getElementById(id) as HTMLInputElement
         if (e.type === 'checkbox') e.checked = true; else e.value = v
         e.dispatchEvent(new Event('input', { bubbles: true }))
       }
       if (seed === 2 || seed === 3) view.focus()
-      if (seed > 4) snippets = snippets.filter(s => !s.includes('\n')) // boxes open when the cursor lands in one
+      if (seed === 5 || seed === 6) snippets = snippets.filter(s => !s.includes('\n')) // boxes open when the cursor lands in one
       const log: string[] = []
       let compared = 0
       for (let i = 0; i < 250; i++) {
@@ -628,12 +630,12 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
         const a = view.state.field(foolscap.layoutField), b = foolscap.fresh()
         const shape = (l: typeof a) => ({
           units: l.units.map((u, i) => `${l.starts[i]}+${u.len} ${u.kind} ${u.n} ${u.h} ${u.cls} ${u.first} ${u.box?.type} ${u.text === '' || u.text === view.state.sliceDoc(l.starts[i], l.starts[i] + u.len)}`),
-          breaks: l.breaks, typeset: l.units.map(u => u.info?.breaks && u.n > 1 ? [u.info.breaks, u.justify && u.info.spacing] : 0), breakPos: l.breakPos, endY: l.endY, words: l.words, starts: l.starts.length,
+          breaks: l.breaks, notes: [l.noteKey, l.endFoot, l.notes.map(n => [n.i, n.ref, n.box.lines, n.box.html])], typeset: l.units.map(u => u.info?.breaks && u.n > 1 ? [u.info.breaks, u.justify && u.info.spacing] : 0), breakPos: l.breakPos, endY: l.endY, words: l.words, starts: l.starts.length,
           deco: [l.lines, l.gaps].map(set => { const out: string[] = []; set.between(0, view.state.doc.length, (f, t, d) => { out.push(`${f}-${t} ${d.spec.class ?? ''} ${d.spec.widget?.height ?? d.spec.widget?.h ?? ''}`) }); return out }),
         })
         const x = shape(a), y = shape(b)
         x.typeset.forEach((t, i) => { if (!t || !y.typeset[i]) x.typeset[i] = y.typeset[i] = 0 })
-        for (const k of ['starts', 'units', 'breaks', 'typeset', 'breakPos', 'endY', 'words', 'deco'] as const) {
+        for (const k of ['starts', 'units', 'notes', 'breaks', 'typeset', 'breakPos', 'endY', 'words', 'deco'] as const) {
           if (JSON.stringify(x[k]) === JSON.stringify(y[k])) continue
           const p = [x[k], y[k]].map(v => Array.isArray(v) ? v.flat() : [v]), at = p[0].findIndex((v, i) => JSON.stringify(v) !== JSON.stringify(p[1][i]))
           return `edit ${i}, ${k}[${at}]: ${JSON.stringify(p[0].slice(at, at + 3))} instead of ${JSON.stringify(p[1].slice(at, at + 3))} after ${log.slice(-5).join(', ')}`
@@ -644,6 +646,100 @@ for (const seed of [1, 2, 3, 4, 5, 6]) {
     eq(bad, '')
   })
 }
+
+for (const mode of ['plain', 'default']) test(`footnotes stand at the foot of their page (${mode})`, NOTED, async h => {
+  await h.page.evaluate(() => foolscap.settle())
+  const r = await h.page.evaluate(() => {
+    const l = foolscap.view.state.field(foolscap.layoutField)
+    return { feet: [...l.breaks.map(b => b.foot), l.endFoot].map(f => f?.map(p => p.id)), at: l.notes.map(n => l.starts[n.ref]), pages: l.breakPos }
+  })
+  eq(r.at.length, 3)
+  r.at.slice(0, 2).forEach((_, i) => ok(r.feet[0]?.includes(i + 1), `note ${i + 1} on the first page`))
+  eq(r.feet.flat().filter(Boolean), [1, 2, 3])
+  const box = await h.page.evaluate(() => {
+    const v = foolscap.view, r = (e: Element) => e.getBoundingClientRect()
+    const notes = v.contentDOM.querySelector('.gap .notes')!, gap = r(notes.parentElement!)
+    const lines = [...v.contentDOM.querySelectorAll('.cm-line.u')].map(r).filter(b => b.bottom <= gap.top + 1 && b.height)
+    return { text: notes.textContent, numbers: [...v.contentDOM.querySelectorAll('.cm-line .t-note')].slice(0, 2).map(e => e.textContent), top: r(notes).top, bottom: r(notes).bottom, page: r(v.contentDOM).top, last: Math.max(...lines.map(b => b.bottom)), left: r(notes).left - r(v.contentDOM).left }
+  })
+  eq(box.numbers, ['1', '2'])
+  ok(box.text!.replace(/\u00ad/g, '') === '1The dog is “lazy”.2Second.', box.text!)
+  ok(box.last <= box.top + 1, 'text ends above the notes')
+  ok(Math.abs(box.left - 94) < 2, `aligned with the text (${box.left})`)
+  // 297 mm less the bottom margin of 25 mm; the page may start with a margin of its own.
+  ok(Math.abs((await h.page.evaluate(() => { const n = document.querySelector('.gap .notes')!.getBoundingClientRect().bottom, d = document.querySelector('.gap-desk')!.getBoundingClientRect().top; return d - n })) - 94) < 2, 'on the bottom margin')
+  ok(await h.page.locator('.box-note').count() <= 1, 'unused notes stay in the text')
+  // Printing.
+  await h.page.evaluate(() => dispatchEvent(new Event('beforeprint')))
+  eq(await h.page.evaluate(() => [...document.querySelectorAll('.sheet')].flatMap((s, i) => [...s.querySelectorAll('.note[data-note]')].map(n => `${i}:${n.getAttribute('data-note')}`)).length), 3)
+})
+
+test('footnotes open at the foot of the page and lead back to the text', NOTED, async h => {
+  const before = await h.text()
+  await h.page.locator('.note[data-note="1"]').first().scrollIntoViewIfNeeded()
+  await h.page.locator('.note[data-note="1"]').first().click()
+  await h.page.locator('.source-box').waitFor()
+  const a = await h.page.locator('.source-box').boundingBox(), b = await h.page.locator('.note[data-note="1"]').first().boundingBox()
+  ok(a!.y <= b!.y && a!.y + a!.height >= b!.y + b!.height, 'the box covers the note')
+  await h.page.keyboard.type(' "Yes" -- so')
+  await h.page.keyboard.press('ArrowLeft')
+  await h.page.keyboard.press('Escape')
+  await h.tick()
+  eq(await h.text(), before.replace('“lazy”.', '“lazy”. “Yes” – so'))
+  eq(await h.head(), before.indexOf('[^dog]') + 6)
+  eq(await h.page.locator('.source-box').count(), 0)
+  ok((await h.page.locator('.note[data-note="1"]').first().textContent())!.includes('Yes'), 'shows the change')
+  // The third one is on a page that is not drawn yet.
+  await h.page.evaluate(() => document.querySelector<HTMLElement>('.cm-scroller')!.scrollTop = 0)
+  await h.put((await h.at('[^late]')) + 3)
+  await h.page.locator('.t-note').filter({ hasText: 'late' }).click({ modifiers: ['ControlOrMeta'] })
+  await h.page.locator('.source-box').waitFor()
+  ok((await h.page.locator('.source-box .cm-content').innerText()).startsWith('[^late]:'), 'opens the right one')
+})
+
+test('the cursor passes over the place where a footnote is written', 'One.[^1]\n\n[^1]: Note.\n\nTwo.\n\n[^2]: Loose.\n\nThree.[^3]\n\n[^3]: Last.\n', async h => {
+  await h.put((await h.at('One.[^1]')) + 8)
+  await h.page.keyboard.press('ArrowRight'); await h.tick()
+  eq(await h.head(), await h.at('Two.'))
+  await h.page.keyboard.press('ArrowLeft'); await h.tick()
+  eq(await h.head(), 8)
+  await h.page.keyboard.press('ArrowDown'); await h.tick()
+  ok((await h.head()) >= await h.at('Two.') && (await h.head()) <= (await h.at('Two.')) + 4, 'down')
+  await h.page.keyboard.press('ControlOrMeta+End'); await h.tick()
+  eq(await h.head(), (await h.at('Three.')) + 10)
+  eq(await h.page.locator('.source-box').count(), 0)
+  await h.page.keyboard.type(' x')
+  ok((await h.text()).includes('Three.[^3] x\n\n[^3]'), 'writes after the text')
+  eq((await h.layout()).units.filter(u => u.kind === 'box').map(u => u.h > 0), [false, true, false])
+})
+
+test('the footnote button', 'First one here.\n\nSecond.', async h => {
+  await h.put(9)
+  await h.page.click('#footnote')
+  await h.page.locator('.source-box').waitFor()
+  await h.page.keyboard.type('About it.')
+  await h.page.keyboard.press('Escape'); await h.tick()
+  eq(await h.text(), 'First one[^1] here.\n\n[^1]: About it.\n\nSecond.')
+  eq(await h.head(), 13)
+  // An earlier one becomes number one, and its text goes after the other.
+  await h.put(5)
+  await h.page.keyboard.press('ControlOrMeta+Alt+f')
+  await h.page.locator('.source-box').waitFor()
+  await h.page.keyboard.type('Earlier.')
+  await h.page.keyboard.press('Escape'); await h.tick()
+  eq(await h.text(), 'First[^2] one[^1] here.\n\n[^1]: About it.\n\n[^2]: Earlier.\n\nSecond.')
+  eq(await h.page.locator('.notes').innerText().then(s => s.replace(/\s+/g, ' ').trim()), '1Earlier. 2About it.')
+  await h.put((await h.text()).length)
+  await h.page.click('#footnote')
+  await h.page.locator('.source-box').waitFor()
+  ok((await h.text()).endsWith('Second.[^3]\n\n[^3]: '), 'at the end')
+  // On a reference, the button opens what is there.
+  await h.page.keyboard.press('Escape'); await h.tick()
+  await h.put(7)
+  await h.page.click('#footnote')
+  await h.page.locator('.source-box').waitFor()
+  ok((await h.page.locator('.source-box .cm-content').innerText()).startsWith('[^2]:'), 'opens')
+})
 
 test('the cursor cannot leave front matter upwards', '---\ntitle: x\nstatus: draft\n---\nText.', async h => {
   const before = await h.text()

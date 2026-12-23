@@ -54,6 +54,7 @@ export const documents: Record<string, () => string> = {
     () => '```js\n' + Array.from({ length: 8 }, () => `const ${words(r, 1)} = ${JSON.stringify(words(r, 4))}`).join('\n') + '\n```',
     () => Array.from({ length: 12 }, () => `*${words(r, 3)}* **${words(r, 2)}** \`${words(r, 1)}\` H<sub>2</sub>O \\* [${words(r, 1)}](https://example.com/a/long/address)`).join(' '),
   ][i % 5]()),
+  footnotes: () => mixed(1500, (i, r) => `${words(r, 40)}[^n${i}] ${words(r, 30)}.[^m${i}]\n\n[^n${i}]: ${words(r, 25)}\n\n[^m${i}]: *${words(r, 6)}*`),
   html: () => mixed(1000, (i, r) => `<div style="padding:12px;background:#eef">\n  <h3>Block ${i}</h3>\n  <p>${words(r, 30)}</p>\n  <ul><li>${words(r, 4)}</li><li>${words(r, 5)}</li></ul>\n</div>`),
   images: () => mixed(500, i => `![Picture ${i}](${picture(i)})`),
   // A long photo post, with markup far longer than its text.
