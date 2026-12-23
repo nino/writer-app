@@ -19,7 +19,7 @@ import { sourceBox } from './sourcebox'
 import { writingKeys } from './keys'
 import { formatting, BUTTONS, keyName } from './format'
 import { renderPages } from './print'
-import { addIcons } from './icons'
+import { addIcons, setIcon } from './icons'
 import { smartTyping, setSmart, convert } from './smart'
 import { smarten, plainen } from './quotes'
 import { picturePlaces, addPictures, closePictures, errorText, hover, isPicture, uploading } from './pictures/insert'
@@ -254,6 +254,7 @@ function showName() {
   field.readOnly = !!handle
   const title = `${name}\n${dirty}`
   if (files.desktop && title !== shownTitle) files.desktop.title(name, dirty)
+  $('caption-name').textContent = dirty ? `${name} *` : name
   shownTitle = title
 }
 
@@ -532,9 +533,40 @@ async function finishClosing(quit = false) {
 }
 let closing = false
 
+/** The title bar and frame of the desktop app’s windows. */
+function setUpFrame(mac: boolean) {
+  const d = files.desktop!, root = document.documentElement, grip = $('grip')
+  root.classList.add('desktop')
+  $('caption').hidden = grip.hidden = false
+  $('menu').hidden = mac // it has a menu bar
+  $('menu').onclick = () => { const r = $('menu').getBoundingClientRect(); d.menu(r.left, r.bottom) }
+  $('minimize').onclick = () => d.minimize()
+  $('maximize').onclick = () => d.maximize()
+  $('close-window').onclick = () => closeWindow()
+  // The buttons leave the cursor in the text.
+  $('caption').addEventListener('mousedown', e => e.preventDefault())
+  const focused = () => root.classList.toggle('inactive', !document.hasFocus())
+  addEventListener('focus', focused)
+  addEventListener('blur', focused)
+  focused()
+  grip.onpointerdown = e => {
+    const w = outerWidth - e.screenX, h = outerHeight - e.screenY
+    grip.setPointerCapture(e.pointerId)
+    grip.onpointermove = m => d.resize(w + m.screenX, h + m.screenY)
+    grip.onlostpointercapture = () => { grip.onpointermove = null }
+    e.preventDefault()
+  }
+}
+
+/** A window that takes up the whole screen has no frame or shadow. */
+function setFilled(filled: boolean) {
+  document.documentElement.classList.toggle('filled', filled)
+  setIcon('maximize', filled ? 'restore' : 'maximize')
+  $('maximize').title = $('maximize').ariaLabel = filled ? 'Restore' : 'Maximise'
+}
+
 function setUpDesktop() {
   const d = files.desktop!
-  document.body.classList.add('desktop')
   const inField = () => /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '')
   const commands: Record<Command, () => void> = {
     save: saveCommand, saveAs, pdf: exportPDF, close: () => closeWindow(), quit: () => closeWindow(true),
@@ -543,6 +575,7 @@ function setUpDesktop() {
     smarten: () => { view.plugin(sourceBox)?.close(0); d.converted(convertAll('smarten')) },
     plainen: () => { view.plugin(sourceBox)?.close(0); d.converted(convertAll('plainen')) },
     uploads: () => {},
+    filled: () => setFilled(true), framed: () => setFilled(false),
     find: () => openSearchPanel(view),
     undo: () => { inField() ? document.execCommand('undo') : undo(view) },
     redo: () => { inField() ? document.execCommand('redo') : redo(view) },
@@ -637,6 +670,7 @@ function setUpControls() {
 async function start() {
   const { desktop } = files
   const info = await desktop?.start()
+  if (info) setUpFrame(info.mac)
   applyMetrics()
   await loadFonts(getMetrics().font)
 
@@ -683,7 +717,10 @@ async function start() {
   followSettings()
   setUpZoom()
   setUpControls()
-  if (desktop) setUpDesktop()
+  if (desktop) {
+    setUpDesktop()
+    setFilled(info!.filled)
+  }
   showName()
   performance.mark('ready')
   if (import.meta.env.DEV || import.meta.env.MODE === 'perf' || desktop) window.foolscap = {

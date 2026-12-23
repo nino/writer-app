@@ -9,7 +9,7 @@ export interface Place { anchor: number; head: number; line: number; down: numbe
 
 /** Requests from the page, answered by the main process. */
 export interface Calls {
-  start(): Promise<{ file: string | null; draft: string; first: boolean; place?: Place }>
+  start(): Promise<{ file: string | null; draft: string; first: boolean; place?: Place; /** Whether the window fills the screen. */ filled: boolean; mac: boolean }>
   read(path: string): Promise<{ text: string; mtime: number; base: string }>
   mtime(path: string): Promise<number>
   write(path: string, text: string): Promise<number>
@@ -32,6 +32,13 @@ export interface Calls {
   /** Uploads one file and returns its public address. */
   upload(key: string, bytes: ArrayBuffer): Promise<string>
   altText(key: string): Promise<string>
+  /** The buttons in the title bar, which the page draws. */
+  minimize(): Promise<void>
+  /** Fills the screen with the window, or gives it back its size. */
+  maximize(): Promise<void>
+  resize(width: number, height: number): Promise<void>
+  /** Shows the menu below a place in the window, where the system has no menu bar of its own. */
+  menu(x: number, y: number): Promise<void>
   /** Opens the settings window, or brings it to the front. `at` is a place in the calling window. */
   settings(at?: { x: number; y: number }, part?: 'uploads'): Promise<void>
   /** Sent by the settings window: the size it needs. */
@@ -47,7 +54,7 @@ export interface Calls {
 }
 
 /** Menu items and window events that the page carries out. */
-export type Command = 'save' | 'saveAs' | 'setup' | 'pdf' | 'print' | 'undo' | 'redo' | 'find' | 'close' | 'quit' | 'uploads' | Conversion
+export type Command = 'save' | 'saveAs' | 'setup' | 'pdf' | 'print' | 'undo' | 'redo' | 'find' | 'close' | 'quit' | 'uploads' | 'filled' | 'framed' | Conversion
 export type Conversion = 'smarten' | 'plainen'
 
 /** `window.desktop` in the page. */

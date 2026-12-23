@@ -183,6 +183,39 @@ await Promise.all([
     const texts = await Promise.all(last.app.windows().map(async p => { await p.waitForFunction(() => window.foolscap); return await text(p) + '|' + await p.locator('#notice').innerText() }))
     ok(texts.some(t => t.startsWith('not coming back')) && texts.some(t => t.includes('Couldn’t open other.md')), texts.map(t => t.slice(-80)).join('\n'))
   }),
+  test('document windows draw their own frame', async ({ file, launch }) => {
+    fs.writeFileSync(file, 'text')
+    const { app, page } = await launch(file)
+    const win = await app.browserWindow(page)
+    eq(await page.locator('#caption-name').innerText(), 'note.md')
+    const alpha = () => win.evaluate(async (w: Electron.BrowserWindow) => {
+      const image = await w.webContents.capturePage(), { width, height } = image.getSize(), b = image.toBitmap()
+      return [[width - 1, 0], [0, height - 1], [width - 2, height - 2], [width >> 1, height >> 1]].map(([x, y]) => b[(y * width + x) * 4 + 3])
+    })
+    let a = await alpha()
+    eq([a[0], a[1], a[2] > 0 && a[2] < 128, a[3]], [0, 0, true, 255], 'shadow')
+    // The corner makes the window larger.
+    const size = () => win.evaluate((w: Electron.BrowserWindow) => w.getSize())
+    await win.evaluate((w: Electron.BrowserWindow) => w.setBounds({ x: 0, y: 0, width: 600, height: 500 }))
+    await until(async () => (await size())[0] === 600 && await page.evaluate(() => innerWidth === 600), 'smaller')
+    await page.locator('#grip').evaluate((g: HTMLElement) => {
+      g.setPointerCapture = () => {}
+      g.dispatchEvent(new PointerEvent('pointerdown', { screenX: 590, screenY: 490 }))
+      g.dispatchEvent(new PointerEvent('pointermove', { screenX: 620, screenY: 510 }))
+      g.dispatchEvent(new PointerEvent('lostpointercapture'))
+    })
+    await until(async () => JSON.stringify(await size()) === '[630,520]', 'larger')
+    // Full screen has neither frame nor shadow.
+    await win.evaluate((w: Electron.BrowserWindow) => { w.isFullScreen = () => true; w.emit('enter-full-screen') })
+    await page.locator('.filled').waitFor()
+    a = await alpha()
+    eq(a, [255, 255, 255, 255], 'filled')
+    await toEnd(page); await page.keyboard.type('!')
+    const gone = app.waitForEvent('close')
+    await page.locator('#close-window').click()
+    await gone
+    eq(fs.readFileSync(file, 'utf8'), 'text!', 'saved by the close button')
+  }),
   test('one settings window serves all documents', async ({ dir, file, launch }) => {
     const other = path.join(dir, 'other.md')
     fs.writeFileSync(file, '"One" -- two')

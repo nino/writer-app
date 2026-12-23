@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, screen, shell, nativeTheme, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, Menu, dialog, ipcMain, screen, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import fs from 'fs/promises'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -31,6 +31,11 @@ const real = (p: string) => fs.realpath(p).catch(() => path.resolve(p))
 
 const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true }
 
+/** The page draws the frame, the title bar and the shadow, which needs a transparent margin. */
+const bare = { frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, roundedCorners: false, thickFrame: false }
+/** Whether the window takes up the whole screen, where it has no frame. */
+const filled = (win: BrowserWindow) => win.isMaximized() || win.isFullScreen()
+
 async function openWindow({ file = null, draft, bounds, shape, place }: Partial<Remembered> = {}) {
   if (file) {
     file = path.resolve(file)
@@ -46,8 +51,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
     width: 980, height: 1040, minWidth: 420, minHeight: 320,
     ...(bounds ? onScreen(bounds) : near && { x: near.x + 24, y: near.y + 24 }),
     title: file ? path.basename(file) : 'Untitled',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#191b1a' : '#cfd2cc',
-    webPreferences,
+    ...bare, webPreferences,
   })
   const state: State = {
     file, allowed: new Set(file ? [file] : []), mayClose: false,
@@ -63,7 +67,12 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
   Object.assign(state, look(win), shape && { bounds, shape })
   remember(true)
   // While the app quits, windows that go away move the others to the front.
-  const looked = () => { if (!quitting && !win.isDestroyed()) { Object.assign(state, look(win)); remember() } }
+  let wasFilled = filled(win)
+  const looked = () => {
+    if (win.isDestroyed()) return
+    if (filled(win) !== wasFilled) win.webContents.send('command', (wasFilled = !wasFilled) ? 'filled' : 'framed')
+    if (!quitting) { Object.assign(state, look(win)); remember() }
+  }
   for (const e of ['resize', 'move', 'maximize', 'unmaximize', 'minimize', 'restore', 'enter-full-screen', 'leave-full-screen']) win.on(e as 'resize', looked)
   win.on('focus', () => { if (!quitting) { session = [...session.filter(s => s !== state), state]; remember() } })
   if (file) win.setRepresentedFilename(file)
@@ -113,7 +122,7 @@ function openSettings(at?: { x: number; y: number }, part?: 'uploads') {
   settingsPart = part
   const win = settings = new BrowserWindow({
     width: 305, height: 600, show: false, title: 'Settings',
-    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, roundedCorners: false, thickFrame: false,
+    ...bare,
     resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     webPreferences,
   })
@@ -157,7 +166,7 @@ function setFile(win: BrowserWindow, file: string) {
 
 /** One handler for every call in the bridge; a missing or mistyped one does not compile. */
 const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) => ReturnType<Calls[K]> } = {
-  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first, place: s.place } },
+  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first, place: s.place, filled: filled(winOf(e)), mac: isMac } },
   read: async (e, file) => {
     check(e, file)
     const text = await fs.readFile(file, 'utf8')
@@ -235,6 +244,13 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
   upload: async (_e, key, bytes) => upload(await readKeys(), String(key), bytes),
   // The library for this is large, so it is loaded on first use.
   altText: async (_e, key) => (await import('./alttext')).writeAltText(await readKeys(), String(key)),
+  minimize: async e => winOf(e).minimize(),
+  maximize: async e => toggleMaximized(winOf(e)),
+  resize: async (e, width, height) => {
+    const win = winOf(e), [w, h] = win.getMinimumSize()
+    win.setSize(Math.max(w, Math.round(width)), Math.max(h, Math.round(height)))
+  },
+  menu: async (e, x, y) => Menu.getApplicationMenu()?.popup({ window: winOf(e), x: Math.round(x), y: Math.round(y) }),
   settings: async (e, at, part) => {
     const { x, y } = winOf(e).getContentBounds()
     openSettings(at && { x: Math.round(x + at.x), y: Math.round(y + at.y) }, part)
@@ -259,6 +275,12 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
 }
 for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f as (e: Event, ...args: unknown[]) => unknown)
 ipcMain.handle('openDropped', async (_e, file: string) => { if (/\.(md|markdown|txt)$/i.test(file)) await openWindow({ file }) })
+
+function toggleMaximized(win: BrowserWindow) {
+  if (win.isFullScreen()) win.setFullScreen(false)
+  else if (win.isMaximized()) win.unmaximize()
+  else if (win.isMaximizable()) win.maximize()
+}
 
 function buildMenu() {
   const item = (label: string, accelerator: string, command: Command): MenuItemConstructorOptions => ({
@@ -304,7 +326,15 @@ function buildMenu() {
       ],
     },
     { label: 'View', submenu: [{ role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
-    { role: 'windowMenu' },
+    // The system’s own items for these do nothing in a window without a system title bar.
+    isMac ? {
+      role: 'window',
+      submenu: [
+        { label: 'Minimize', accelerator: 'Cmd+M', click: () => { const win = BrowserWindow.getFocusedWindow(); if (win?.isMinimizable()) win.minimize() } },
+        { label: 'Zoom', click: () => { const win = BrowserWindow.getFocusedWindow(); if (win && win !== settings) toggleMaximized(win) } },
+        { type: 'separator' }, { role: 'front' },
+      ],
+    } : { role: 'windowMenu' },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
 }

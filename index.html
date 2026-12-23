@@ -7,6 +7,13 @@
 </head>
 <body>
 <div id="app">
+  <div id="caption" class="title" hidden>
+    <button id="menu" type="button" title="Menu" aria-label="Menu" hidden></button>
+    <span id="caption-name"></span>
+    <button id="minimize" type="button" title="Minimise" aria-label="Minimise"></button>
+    <button id="maximize" type="button" title="Maximise" aria-label="Maximise"></button>
+    <button id="close-window" type="button" title="Close" aria-label="Close"></button>
+  </div>
   <header id="bar">
     <nav>
       <button id="new" type="button" title="New" aria-label="New"></button>
@@ -32,6 +39,7 @@
       <input id="name" aria-label="File name" spellcheck="false" autocomplete="off">
     </div>
   </header>
+  <div id="grip" hidden></div>
   <div id="notice" role="alert" hidden></div>
   <form id="panel" class="window" hidden role="dialog" aria-label="Settings" tabindex="-1">
     <div class="title"><span>Settings</span><button id="close-setup" type="button" aria-label="Close"></button></div>
