@@ -61,15 +61,28 @@ function shift(sp: Spread, g: Grid, x: number, y: number) {
   return { x: -column * g.w, y: (page - row) * g.h }
 }
 
-function moved(sp: Spread, g: Grid, node: Node, rects: DOMRectList): DOMRect[] {
+/** The page that holds all of a range or element, if there is one. */
+function pageOf({ view }: Spread, what: Element | Range) {
+  const [a, i, b, j] = what instanceof Range ? [what.startContainer, what.startOffset, what.endContainer, what.endOffset] : [what, 0, what, what.childNodes.length]
+  const from = view.posAtDOM(a, i), to = view.posAtDOM(b, j), { breakPos } = view.state.field(layoutField)
+  const page = breakPos.filter(p => p <= from).length
+  // Something empty right at the break can be at the end of one page or at the start of the next.
+  return to <= (breakPos[page] ?? Infinity) && (from < to || breakPos[page - 1] !== from) ? page : -1
+}
+
+function moved(sp: Spread, g: Grid, what: Element | Range, rects: DOMRectList): DOMRect[] {
+  const node = what instanceof Range ? what.startContainer : what
   // Text may run past the edge of its sheet into the next one, but the line itself starts on the right one.
   const line = (node instanceof Element ? node : node.parentElement)?.closest('.cm-line')
   const parts = line && line !== node ? [...getClientRects.call(line)] : null
+  let page: number | undefined
   return Array.from(rects, r => {
     let x = r.left
     if (parts) {
       const y = r.top + r.height / 2, on = parts.filter(p => y >= p.top - 1 && y <= p.bottom + 1)
       if (on.length === 1 || parts.length === 1) x = (on[0] ?? parts[0]).left
+      // The paragraph goes on at the top of the next page, so only the position in the text tells whose line this is.
+      else if (on.length && (page ??= pageOf(sp, what)) >= 0) x = g.x + page % sp.columns * g.w
     }
     // A fraction of a pixel must not put something on the page before.
     const d = shift(sp, g, x + 2 * g.z, r.top + Math.min(1, r.height / 2) + 0.05)
@@ -109,11 +122,11 @@ function patchDOM(on: boolean) {
   }
   Range.prototype.getClientRects = function () {
     const rects = ranges.getClientRects.call(this)
-    return inText(this.startContainer) ? moved(spread!, grid(spread!), this.startContainer, rects) as unknown as DOMRectList : rects
+    return inText(this.startContainer) ? moved(spread!, grid(spread!), this, rects) as unknown as DOMRectList : rects
   }
   Range.prototype.getBoundingClientRect = function () {
     if (!inText(this.startContainer)) return ranges.getBoundingClientRect.call(this)
-    return around(moved(spread!, grid(spread!), this.startContainer, ranges.getClientRects.call(this)), ranges.getBoundingClientRect.call(this))
+    return around(moved(spread!, grid(spread!), this, ranges.getClientRects.call(this)), ranges.getBoundingClientRect.call(this))
   }
 }
 

@@ -57,7 +57,7 @@ async function applySettings(name?: keyof Settings) {
 
 /** Line breaks are only right once the real font is there. */
 const SAMPLE = 'aé–ő'
-const faces = (font: string) => ['400', 'italic 400', '700', 'italic 700'].flatMap(v => [`${v} 16px ${font}`, `${v} 16px 'IBM Plex Mono'`])
+const faces = (font: string) => ['400', 'italic 400', '700', 'italic 700'].flatMap(v => [`${v} 16px ${font}`, `${v} 16px 'Courier Prime'`])
 const fontsReady = (font: string) => faces(font).every(f => document.fonts.check(f, SAMPLE))
 const loadFonts = (font: string) => Promise.all(faces(font).map(f => document.fonts.load(f, SAMPLE))).catch(() => {})
 

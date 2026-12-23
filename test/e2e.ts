@@ -179,7 +179,7 @@ test('revealing control characters moves no other line', LONG, async h => {
   }
 })
 
-test('justified text is broken into lines as a whole', S.repeat(8), async h => {
+test('justified text is broken into lines as a whole', 'It began one day. ' + S.repeat(8), async h => {
   await setUp(h, { justify: true })
   await h.put(1)
   const info = () => h.page.evaluate(() => { const { n, breaks, spacing } = foolscap.view.state.field(foolscap.layoutField).units[0].info!; return { n, breaks, spacing } })
@@ -228,11 +228,22 @@ test('pages have an outline and a sharp shadow, and the toolbar covers what is b
   ok(!/rgba|\//.test(s.bar) && s.below, JSON.stringify(s))
 })
 
+test('up and down keep their column past shorter lines', 'one two three four five six\n\nab\n\n' + S.repeat(4) + '\n\none two three four five six', async h => {
+  const k = h.page.keyboard, x = () => h.page.evaluate(() => { const v = foolscap.view; return v.coordsAtPos(v.state.selection.main.head)!.left })
+  await h.put(19)
+  const start = await x()
+  await k.press('ArrowDown'); ok(await x() < start - 50, 'at the end of the short line')
+  for (let i = 0; i < 6; i++) { await k.press('ArrowDown'); ok(Math.abs(await x() - start) < 40, `down ${i}`) }
+  for (let i = 0; i < 7; i++) await k.press('ArrowUp')
+  eq(await h.head(), 19)
+})
+
 test('a revealed line may pass the margin, and wraps again after', S.repeat(4), async h => {
   const width = () => h.page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector('.cm-line')!); return r.getBoundingClientRect().right - document.querySelector('.cm-line')!.getBoundingClientRect().right })
-  await h.put(1); ok(await width() < 1, 'text fits while nothing is revealed')
+  // A space at the end of a line may stand past the margin.
+  await h.put(1); ok(await width() < 5, 'text fits while nothing is revealed')
   await h.put(await h.at('link](') + 1); ok(await width() > 20, 'link line should be overfull')
-  await h.put(1); ok(await width() < 1, 'back to normal')
+  await h.put(1); ok(await width() < 5, 'back to normal')
 })
 
 test('style buttons: every combination ends in valid markdown', 'x', async h => {
@@ -356,7 +367,7 @@ test('the page setup window moves, and stays open while writing', LONG, async h 
 })
 
 const WIDE = { context: { viewport: { width: 1800, height: 1000 } } }
-const ROWS = LONG.replace('P5 ', '<div style="height:300px">tall</div>\n\nP5 ').replace('P30 ', '![](x.png)\n\nP30[^n] ') + '\n\n' + S.repeat(60) + '\n\nEnd.\n\n[^n]: A note.'
+const ROWS = LONG.replace('P5 ', '<div style="height:200px">tall</div>\n\nP5 ').replace('P30 ', '![](x.png)\n\nP30[^n] ') + '\n\n' + S.repeat(60) + '\n\nEnd.\n\n[^n]: A note.'
 test('pages side by side: the same pages, and every place in the text can be reached', ROWS, async h => {
   const k = h.page.keyboard, spread = async (on: boolean) => { await h.page.locator('#setup').click(); await h.page.locator('#spread').setChecked(on); await h.page.locator('#done').click(); await h.tick() }
   await h.page.evaluate(() => foolscap.settle())
@@ -368,7 +379,8 @@ test('pages side by side: the same pages, and every place in the text can be rea
   eq(await pages.count(), n)
   const [a, b, c] = await Promise.all([0, 1, 2].map(async i => (await pages.nth(i).boundingBox())!))
   ok(a.y === b.y && b.x > a.x + a.width && c.y > a.y + a.height && c.x === a.x, 'two in a row')
-  // The "## " of a heading is hidden, which is where the difference of 3 comes from.
+  // Marks at the top of a page, such as the "## " of a heading, are hidden, so the first letter may come after them.
+  const text = await h.text()
   // The numbers and the first line of each page are where they belong on its sheet.
   for (let i = 0; i < n; i++) {
     if (i) await h.page.evaluate(p => { const v = foolscap.view; v.dispatch({ effects: (v.constructor as typeof import('@codemirror/view').EditorView).scrollIntoView(p, { y: 'center' }) }) }, breakPos[i - 1])
@@ -380,7 +392,7 @@ test('pages side by side: the same pages, and every place in the text can be rea
       return { foot: foot && [Math.round(sheet.bottom - foot.bottom), Math.round(foot.left + foot.width / 2 - sheet.left - sheet.width / 2)], top: at && at.top - sheet.top, left: at && at.left - sheet.left, hit }
     }, [i, i ? breakPos[i - 1] : 0])
     if (r.foot) ok(r.foot[0] > 20 && r.foot[0] < 70 && Math.abs(r.foot[1]) < 2, `number of page ${i + 1}: ${r.foot}`)
-    if (i) ok(r.top! > 90 && r.top! < 125 && r.left! > 90 && r.left! < 300 && [0, 3].includes(r.hit! - breakPos[i - 1]), `top of page ${i + 1}: ${JSON.stringify(r)}`)
+    if (i) ok(r.top! > 90 && r.top! < 125 && r.left! > 90 && r.left! < 300 && r.hit! >= breakPos[i - 1] && /^[#*`[ ]*$/.test(text.slice(breakPos[i - 1], r.hit!)), `top of page ${i + 1}: ${JSON.stringify(r)}`)
   }
   // Down through all lines and back up, always in view, as in one column.
   const walk = async (key: string) => {
@@ -567,14 +579,31 @@ for (const [size, viewport] of [['desktop', { width: 1200, height: 900 }], ['nar
       const after = await state()
       ok(after.top >= 0 && after.bottom <= after.h, `${sel} ${spot}: box out of view ${JSON.stringify({ before, after })}`)
       const [l, r] = await h.page.evaluate(() => { const b = document.querySelector('.source-box')!.getBoundingClientRect(), p = foolscap.view.contentDOM.getBoundingClientRect(), z = p.width / foolscap.view.contentDOM.offsetWidth; return [(b.left - p.left) / z, (p.right - b.right) / z].map(Math.round) })
-      const edge = sel === 'Common use' ? 94 - 13 : 16 // the table's source fits the text column
-      eq([l, r], [edge, edge], 'distance from the sheet’s edges')
+      eq([l, r], [16, 16], 'distance from the sheet’s edges')
       ok(Math.abs(after.top + after.y * after.z - slot - before.y * after.z + 9 * after.z) < 2, `${sel} ${spot}: source is not on the object ${JSON.stringify({ slot, before, after })}`)
       if (spot === 'center') eq(after.y, before.y, `${sel}: page scrolled`)
       await h.page.keyboard.press('Escape'); await h.tick()
     }
   }, { context: { viewport } })
 }
+
+for (const font of ['times', 'serif', 'sans', 'courier']) test(`code has the x-height of the text around it (${font})`, 'text `code` more\n\n## Head `code`\n\n```\nblock\n```\n\n<pre><code>html</code></pre>\n\nend', async h => {
+  await setUp(h, { font })
+  const check = (which: [string, string][]) => h.page.evaluate(which => which.map(([code, text]) => {
+    const x = (s: string) => {
+      const e = document.querySelector(s)!, c = getComputedStyle(e), t = document.createElement('canvas').getContext('2d')!
+      t.font = `${c.fontWeight} ${parseFloat(c.fontSize) * 100}px ${c.fontFamily}`
+      return { font: c.fontFamily, x: t.measureText('x').actualBoundingBoxAscent / 100 }
+    }
+    const a = x(code), b = x(text)
+    return { code, font: a.font, off: a.x / b.x - 1, size: getComputedStyle(document.querySelector(code)!).fontSize }
+  }), which)
+  const p = '.cm-line.u-p'
+  const found = await check([['.u-p .t-code', p], ['.u-h2 .t-code', '.cm-line.u-h2'], ['.u-code', p], ['.box-content code', p]])
+  await h.put(await h.at('html')); await h.tick()
+  found.push(...await check([['.source-box .cm-content', p]]))
+  ok(found.every(f => f.font.startsWith('"Courier Prime"') && Math.abs(f.off) < 0.03), JSON.stringify(found))
+})
 
 test('a short source lines up with the text, and widens once when a line needs it', 'text\n\n<div>hi</div>\n\nend', async h => {
   const x = () => h.page.evaluate(() => {
@@ -583,9 +612,9 @@ test('a short source lines up with the text, and widens once when a line needs i
   })
   await h.put(await h.at('hi')); await h.tick()
   eq(await x(), 0, 'aligned')
-  await h.page.keyboard.type('a'.repeat(60)); await h.tick(); eq(await x(), 0, 'still aligned')
-  await h.page.keyboard.type('b'.repeat(20)); await h.tick(); eq(await x(), 16 + 13 - 94, 'wide')
-  eq(await h.page.evaluate(() => document.querySelector('.source-box .cm-line')!.getBoundingClientRect().height), 21, 'on one line')
+  await h.page.keyboard.type('a'.repeat(40)); await h.tick(); eq(await x(), 0, 'still aligned')
+  await h.page.keyboard.type('b'.repeat(10)); await h.tick(); eq(await x(), 16 + 13 - 94, 'wide')
+  eq(await h.page.evaluate(() => document.querySelector('.source-box .cm-line')!.getBoundingClientRect().height), 23, 'on one line')
   for (let i = 0; i < 30; i++) await h.page.keyboard.press('Backspace')
   await h.tick(); eq(await x(), 16 + 13 - 94, 'stays wide while open')
   await h.page.keyboard.press('Escape'); await h.put(await h.at('<div>') + 6); await h.tick()

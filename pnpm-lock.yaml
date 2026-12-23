@@ -32,9 +32,6 @@ importers:
       '@fontsource/courier-prime':
         specifier: ^5.3.1
         version: 5.3.1
-      '@fontsource/ibm-plex-mono':
-        specifier: ^5.3.2
-        version: 5.3.2
       '@fontsource/tinos':
         specifier: ^5.3.1
         version: 5.3.1
@@ -175,9 +172,6 @@ packages:
 
   '@fontsource/courier-prime@5.3.1':
     resolution: {integrity: sha512-IsBDcWOzJV5BeOjIN/kv0/DMTLWgRNidVXoR6lceeKNnUzQxQQ3vPgituqXqCAjts3iicyE9KT/hWBV6+JwdAw==}
-
-  '@fontsource/ibm-plex-mono@5.3.2':
-    resolution: {integrity: sha512-FTiS2Eikv25AeMo5qslJhEAV4VWzREQE37VzgXCd3ekccNCGaegEhJdj+rPTvAIxNbshImF1GzOcLFQR9d6T/w==}
 
   '@fontsource/tinos@5.3.1':
     resolution: {integrity: sha512-bXnM8Sg4+g2ooAqgxq4MJOypjiYuI0vxNUFdw1pMXHDrAynqwDi+oaRRGDMbe0FidsGO51dg65LqhLXsNngdAA==}
@@ -1894,8 +1888,6 @@ snapshots:
   '@fontsource-variable/source-serif-4@5.3.2': {}
 
   '@fontsource/courier-prime@5.3.1': {}
-
-  '@fontsource/ibm-plex-mono@5.3.2': {}
 
   '@fontsource/tinos@5.3.1': {}
 

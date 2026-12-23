@@ -12,8 +12,8 @@ import { smartTyping } from './smart'
 
 /** Border and padding between the box's edge and its text. */
 const EDGE = 13
-/** Advance width of IBM Plex Mono at the box's 13 px. */
-const CHAR = 13 * 0.6
+/** Advance width of Courier Prime at 1 px. */
+const CHAR = 0.6
 
 /** A wide box spans the sheet, a little in from its edges. With very narrow margins
  * the inset shrinks, so that the box still covers what it replaces. */
@@ -224,8 +224,9 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const m = getMetrics()
     // Notes are prose, whose lines are always long.
     if (!this.wide && this.view.state.field(openBox)?.box.type !== 'footnote') {
+      const char = CHAR * parseFloat(getComputedStyle(this.dom!.querySelector('.cm-content')!).fontSize)
       for (const line of state.doc.iterLines()) {
-        if (line.replace(/\t/g, '    ').length * CHAR > m.contentW) { this.wide = true; this.place(); break }
+        if (line.replace(/\t/g, '    ').length * char > m.contentW) { this.wide = true; this.place(); break }
       }
     }
     this.dom!.style.width = `${this.wide ? m.pageW - 2 * inset() : m.contentW + 2 * EDGE}px`

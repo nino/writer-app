@@ -103,7 +103,8 @@ const go = (dir: 1 | -1, extend: boolean, page = false): Command => view => {
   const from = !extend && !main.empty && !page ? EditorSelection.cursor(dir > 0 ? main.to : main.from) : main
   const to = inStrip(() => vertical(view, from, dir, reach))
   const next = extend ? EditorSelection.range(main.anchor, to.head, to.goalColumn) : to
-  view.dispatch({ selection: next, scrollIntoView: true, userEvent: 'select' })
+  // A bare range would be read as anchor and head only, and the column to return to would be lost.
+  view.dispatch({ selection: EditorSelection.create([next]), scrollIntoView: true, userEvent: 'select' })
   return true
 }
 

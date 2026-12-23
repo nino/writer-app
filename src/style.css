@@ -24,6 +24,7 @@
   --title: linear-gradient(90deg, #000080, #1084d0);
   --ui: Tahoma, system-ui, -apple-system, 'Segoe UI', sans-serif;
   /* For the few small texts on the page itself. */
+  --mono: 'Courier Prime', Courier, monospace;
   --plain: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 :root[data-theme=light] { color-scheme: light }
@@ -121,7 +122,7 @@ input[type=checkbox] {
   background: var(--field); border: 1px solid; border-color: var(--sunken); border-radius: 0; box-shadow: inset 1px 1px var(--dark-edge);
 }
 input[type=checkbox]:checked::before { content: ''; width: 9px; height: 9px; translate: .5px .5px; background: var(--ink); clip-path: polygon(0 34%, 34% 67%, 100% 0, 100% 34%, 34% 100%, 0 67%) }
-#panel textarea { height: auto; resize: vertical; font: 11px/16px 'IBM Plex Mono', monospace; white-space: pre; overflow: auto; scrollbar-width: none }
+#panel textarea { height: auto; resize: vertical; font: 12px/16px var(--mono); white-space: pre; overflow: auto; scrollbar-width: none }
 #panel textarea::placeholder { color: var(--faint) }
 #pictures { right: 28px; bottom: 44px }
 #picture-list { display: grid; gap: 10px }
@@ -268,8 +269,11 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .typo .u:is(.u-h1, .u-h2, .u-h3, .u-h4, .u-h5, .u-h6) { font-weight: 700 }
 .typo .u-h6 { color: var(--soft) }
 .typo .u-dim { color: var(--faint) }
+/* In a font size, 1ex is the x-height of the text around the element, and .4512 is that of Courier Prime at 1 px.
+ * So lower-case letters come out as tall as those around them, in every typeface. */
+:root { --mono-size: calc(1ex * var(--x, 1) / .4512) }
 .typo .cm-line.u.u-code, .typo .u.u-code, .typo .cm-line.u.u-fence, .typo .u.u-fence {
-  font-family: 'IBM Plex Mono', monospace; font-size: .85em; background: var(--tint); padding-right: 12px; border-left: 12px solid var(--tint);
+  font-family: var(--mono); font-size: var(--mono-size); background: var(--tint); padding-right: 12px; border-left: 12px solid var(--tint);
 }
 .typo .cm-line.u.u-fence, .typo .u.u-fence { font-size: 10px }
 .t-em { font-style: italic }
@@ -278,14 +282,14 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .t-u { text-decoration: underline; text-underline-offset: .15em }
 .t-link { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .15em }
 .t-img { color: var(--soft); font-style: italic }
-.t-code { font-family: 'IBM Plex Mono', monospace; font-size: .85em; background: var(--tint); border-radius: 0 }
+.t-code { font-family: var(--mono); font-size: var(--mono-size); background: var(--tint); border-radius: 0 }
 .t-kbd { font-family: var(--plain); font-size: .8em; box-shadow: 0 0 0 1px var(--faint); border-radius: 0 }
 .t-mark { background: var(--mark) }
 .t-sub { font-size: .7em; vertical-align: sub }
 .t-sup { font-size: .7em; vertical-align: super }
 .t-note { font-size: .7em; vertical-align: super; font-weight: 400; font-style: normal }
 .t-small { font-size: .8em }
-.t-tag { color: var(--faint); font-family: 'IBM Plex Mono', monospace; font-size: .85em }
+.t-tag { color: var(--faint); font-family: var(--mono); font-size: var(--mono-size) }
 .control, .control * { color: var(--faint); font-weight: 400; font-style: normal; text-decoration: none }
 /* Hangs left of the text and takes up no width, so it cannot cause a reflow. */
 .hang { display: inline-flex; justify-content: flex-end; white-space: pre; text-indent: 0 }
@@ -308,7 +312,9 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .box-content .front th { width: 1%; min-width: 7em; font-weight: 400; color: var(--soft); padding-right: 1.5em; border-bottom-color: var(--line-c) }
 .box-content .front table table { font-size: 1em }
 .box-content .front table table tr:last-child > * { border-bottom: 0 }
-.front pre { margin: 0; white-space: pre-wrap; font: .85em/1.5 'IBM Plex Mono', monospace; color: var(--soft) }
+.front pre { margin: 0; white-space: pre-wrap; font: var(--mono-size)/1.5 var(--mono); color: var(--soft) }
+.box-content :is(pre, code, samp, tt) { font-family: var(--mono); font-size: var(--mono-size) }
+.box-content :is(pre, code, samp, tt) :is(pre, code, samp, tt) { font-size: 1em }
 .box-content figure { margin: 0 }
 .box-content figcaption { color: var(--soft); font-size: .9em }
 .box-content hr { border: 0; border-top: 1px solid var(--faint) }
@@ -326,7 +332,7 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 }
 .source-label { position: absolute; right: 8px; bottom: calc(100% + 3px); font: 700 11px/18px var(--ui); color: #fff; background: #000080; padding: 0 8px }
 #scaler .source-box .cm-editor { height: auto }
-.source-box .cm-content { font: 13px/21px 'IBM Plex Mono', monospace; padding: 0; caret-color: var(--blue) }
+.source-box .cm-content { font: var(--mono-size)/round(1.3em, 1px) var(--mono); padding: 0; caret-color: var(--blue) }
 .source-box .cm-line { padding: 0 }
 
 .cm-panels { font: 14px var(--ui) }
