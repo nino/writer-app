@@ -271,5 +271,6 @@ function draw(pixels: string): string {
 }
 
 export function addIcons() {
+  ICONS['close-pictures'] = ICONS['close-setup']
   for (const [id, pixels] of Object.entries(ICONS)) document.getElementById(id)!.insertAdjacentHTML('afterbegin', draw(pixels))
 }

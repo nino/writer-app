@@ -19,8 +19,11 @@ import { formatting, BUTTONS, keyName } from './format'
 import { LANGUAGES } from './hyphenate'
 import { renderPages } from './print'
 import { addIcons } from './icons'
+import { smartTyping, setSmart, convert } from './smart'
+import { smarten, plainen } from './quotes'
+import { picturePlaces, addPictures, closePictures, errorText, hover, isPicture, uploading } from './pictures/insert'
 import * as files from './files'
-import type { Command } from '../electron/bridge'
+import type { Command, KeyStatus } from '../electron/bridge'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -28,6 +31,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 const settings: Settings = { ...DEFAULTS }
 try { Object.assign(settings, restore(localStorage.getItem('foolscap.settings'))) } catch { /* defaults */ }
+setSmart(settings.smart)
 
 const sheetCSS = document.head.appendChild(document.createElement('style'))
 setSheet($('measure'))
@@ -132,7 +136,7 @@ const makeState = (text: string) => {
   return EditorState.create({
     doc, selection: { anchor: textStart(doc) },
     extensions: [
-      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, formatting, writingKeys,
+      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, formatting, smartTyping, picturePlaces, writingKeys,
       history(), search({ top: true }),
       EditorState.phrases.of({ next: 'Next', previous: 'Previous', all: 'All', 'match case': 'Match case', regexp: 'Regexp', 'by word': 'By word', replace: 'Replace', 'replace all': 'Replace all' }),
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
@@ -155,7 +159,7 @@ function showStyles() {
 function showCount() {
   const l = view.state.field(layoutField)
   const total = l.breaks.length + 1
-  $('count').innerHTML = `<span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span class="words">${l.words.toLocaleString('en')} words</span>`
+  $('count').innerHTML = `<span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span class="words">${l.words.toLocaleString('en')} ${l.words === 1 ? 'word' : 'words'}</span>`
 }
 
 function setText(text: string) {
@@ -187,17 +191,14 @@ function changed() {
     clearTimeout(diskTimer)
     diskTimer = window.setTimeout(() => save(), 1200)
   }
-  showSaved()
+  showName()
 }
 
 let shownTitle = ''
-function showSaved() {
+function showName() {
   const field = $<HTMLInputElement>('name')
   if (field.value !== name) field.value = name
   field.readOnly = !!handle
-  $('saved').textContent = handle
-    ? diskReady ? (dirty ? 'Saving…' : 'Saved') : 'Not connected'
-    : dirty ? 'Draft, not in a file yet' : ''
   const title = `${name}\n${dirty}`
   if (files.desktop && title !== shownTitle) files.desktop.title(name, dirty)
   shownTitle = title
@@ -228,7 +229,7 @@ async function doSave(force: boolean) {
     notice(`Couldn’t save ${name}: ${(e as Error).message} Your text is still here and in the local draft.`, [['Try again', () => save(force)], ['Save as…', () => saveAs()], ['Dismiss', () => {}]])
   }
   keepDraft()
-  showSaved()
+  showName()
 }
 
 /** Resolves once the text is in a file, or the user has cancelled. */
@@ -241,13 +242,12 @@ async function saveCommand(): Promise<void> {
   const text = view.state.doc.toString()
   if (files.embedded) {
     try { await navigator.clipboard.writeText(text) } catch { return notice('The clipboard isn’t available here.', [['OK', () => {}]]) }
-    $('saved').textContent = 'Markdown copied'
-    return
+    return notice('The markdown is on the clipboard.', [['OK', () => {}]])
   }
   files.download(name, text)
   dirty = false
   keepDraft()
-  showSaved()
+  showName()
 }
 
 async function saveAs() {
@@ -271,7 +271,7 @@ async function connect(): Promise<boolean> {
   diskReady = true
   hideNotice()
   await checkDisk()
-  showSaved()
+  showName()
   return true
 }
 
@@ -296,7 +296,7 @@ async function loadFromDisk() {
   loading = false
   dirty = false
   keepDraft()
-  showSaved()
+  showName()
 }
 
 /** Picks up edits made in other programs. */
@@ -332,7 +332,7 @@ function adopt(text: string, newName: string, h: files.Handle | null, time: numb
   dirty = false
   setText(text)
   keepDraft()
-  showSaved()
+  showName()
   view.focus()
 }
 
@@ -341,7 +341,7 @@ async function openFile(f: files.Handle | File) {
   const { text, mtime } = await f.read()
   adopt(text, f.name, f, mtime)
   diskReady = await f.ready(true)
-  showSaved()
+  showName()
 }
 
 function notice(text: string, actions: [string, () => void][]) {
@@ -358,6 +358,57 @@ function notice(text: string, actions: [string, () => void][]) {
 const hideNotice = () => { $('notice').hidden = true }
 
 // ---- controls
+
+/** Lets a window be moved by its title bar. */
+function movable(win: HTMLElement) {
+  /** Moves the window, but never so far that its title bar cannot be reached. */
+  const moveTo = (x: number, y: number) => {
+    const bottom = $('status').getBoundingClientRect().top
+    win.style.left = `${Math.max(60 - win.offsetWidth, Math.min(x, innerWidth - 60))}px`
+    win.style.top = `${Math.max(0, Math.min(y, bottom - 24))}px`
+    win.style.right = win.style.bottom = 'auto'
+  }
+  const keepIn = () => { if (!win.hidden && win.style.left) moveTo(parseFloat(win.style.left), parseFloat(win.style.top)) }
+  addEventListener('resize', keepIn)
+  const title = win.querySelector<HTMLElement>('.title')!
+  title.onpointerdown = e => {
+    if (e.button || (e.target as Element).closest('button')) return
+    const x = e.clientX - win.offsetLeft, y = e.clientY - win.offsetTop
+    title.setPointerCapture(e.pointerId)
+    title.onpointermove = e => moveTo(e.clientX - x, e.clientY - y)
+    title.onpointerup = title.onpointercancel = () => { title.onpointermove = null }
+  }
+  return { moveTo, keepIn }
+}
+
+function setUpConversion() {
+  const run = (how: typeof smarten) => () => {
+    const n = convert(view, how)
+    $('converted').hidden = false
+    $('converted').textContent = n ? `${n.toLocaleString('en')} ${n === 1 ? 'place' : 'places'} changed. Undo takes it back.` : 'There was nothing to change.'
+  }
+  $('smarten').onclick = run(smarten)
+  $('plainen').onclick = run(plainen)
+}
+
+/** The field for the upload keys. They go to the main process, and are never shown again. */
+function setUpKeys() {
+  const d = files.desktop!, field = $<HTMLTextAreaElement>('keys'), says = $('key-status')
+  $('uploads').hidden = false
+  field.placeholder = 'B2_APPLICATION_KEY_ID=…\nB2_APPLICATION_KEY=…\nBUCKET_NAME=…\nBUCKET_URL=https://…\nANTHROPIC_API_KEY=… (optional)'
+  const show = (k: KeyStatus) => {
+    says.textContent = !k.any ? 'No keys are stored yet.'
+      : k.missing.length ? `Still missing: ${k.missing.join(', ')}.`
+      : `Pictures go to the bucket ${k.bucket}. ${k.altText ? 'Claude can write alt text.' : 'With an Anthropic key, Claude can write alt text.'}`
+    $('forget-keys').hidden = !k.any
+  }
+  const attempt = (call: () => Promise<KeyStatus>) => async () => {
+    try { show(await call()); field.value = '' } catch (e) { says.textContent = errorText(e); $('forget-keys').hidden = false }
+  }
+  attempt(() => d.keys())()
+  $('store-keys').onclick = attempt(() => { says.textContent = 'Checking…'; return d.storeKeys(field.value) })
+  $('forget-keys').onclick = attempt(() => d.forgetKeys())
+}
 
 function setUpPanel() {
   const panel = $<HTMLFormElement>('panel'), button = $('setup')
@@ -385,8 +436,10 @@ function setUpPanel() {
   panel.addEventListener('input', async e => {
     const f = e.target as HTMLInputElement
     if (f.type === 'number' && (f.value === '' || !f.checkValidity())) return
+    if (!(f.name in settings)) return
     ;(settings as any)[f.name] = f.type === 'checkbox' ? f.checked : f.type === 'number' ? +f.value : f.value
     keepSettings()
+    if (f.name === 'smart') return setSmart(settings.smart)
     custom()
     const m = computeMetrics(settings)
     if (!fontsReady(m.font)) await loadFonts(m.font)
@@ -394,8 +447,11 @@ function setUpPanel() {
     applyZoom()
     view.dispatch({ effects: relayout.of(null) })
   })
+  setUpConversion()
+  if (files.desktop) setUpKeys()
   $('close-setup').onclick = $('done').onclick = () => { toggle(false); view.focus() }
   panel.onsubmit = e => e.preventDefault()
+  const { moveTo, keepIn } = movable(panel)
   const toggle = (show: boolean) => {
     panel.hidden = !show
     button.setAttribute('aria-expanded', String(show))
@@ -405,22 +461,6 @@ function setUpPanel() {
     if (!panel.style.left) moveTo(Math.max(12, Math.min(r.left, innerWidth - panel.offsetWidth - 12)), Math.min(r.bottom + 4, innerHeight - panel.offsetHeight - 8))
     else keepIn()
     panel.focus()
-  }
-  /** Moves the window, but never so far that its title bar cannot be reached. */
-  const moveTo = (x: number, y: number) => {
-    const bottom = $('status').getBoundingClientRect().top
-    panel.style.left = `${Math.max(60 - panel.offsetWidth, Math.min(x, innerWidth - 60))}px`
-    panel.style.top = `${Math.max(0, Math.min(y, bottom - 24))}px`
-  }
-  const keepIn = () => { if (!panel.hidden) moveTo(parseFloat(panel.style.left), parseFloat(panel.style.top)) }
-  addEventListener('resize', keepIn)
-  const title = panel.querySelector<HTMLElement>('.title')!
-  title.onpointerdown = e => {
-    if (e.button || (e.target as Element).closest('button')) return
-    const x = e.clientX - panel.offsetLeft, y = e.clientY - panel.offsetTop
-    title.setPointerCapture(e.pointerId)
-    title.onpointermove = e => moveTo(e.clientX - x, e.clientY - y)
-    title.onpointerup = title.onpointercancel = () => { title.onpointermove = null }
   }
   button.onclick = () => toggle(panel.hidden === true)
   panel.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); view.focus() } })
@@ -450,6 +490,14 @@ async function exportPDF() {
 /** The window is about to close: let it, unless text would be lost. */
 async function closeWindow() {
   const d = files.desktop!
+  if (uploading()) {
+    d.stay()
+    return notice('A picture is still being uploaded.', [['Wait', () => {}], ['Close anyway', () => finishClosing()]])
+  }
+  return finishClosing()
+}
+async function finishClosing() {
+  const d = files.desktop!
   if (handle) {
     if (dirty) await save()
     await saving
@@ -469,7 +517,7 @@ let closing = false
 function setUpDesktop() {
   const d = files.desktop!
   document.body.classList.add('desktop')
-  const inField = () => document.activeElement instanceof HTMLInputElement
+  const inField = () => /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '')
   const commands: Record<Command, () => void> = {
     save: saveCommand, saveAs, pdf: exportPDF, close: closeWindow,
     print: () => $('print').click(),
@@ -481,7 +529,22 @@ function setUpDesktop() {
   d.onCommand(c => commands[c]())
 }
 
+async function takePictures(pictures: File[], pos: number) {
+  if (!files.desktop) return notice('Pictures can only be uploaded in the desktop app.', [['OK', () => {}]])
+  let keys
+  try { keys = await files.desktop.keys() } catch (e) { return notice(errorText(e), [['Open the settings', askForKeys], ['Cancel', () => {}]]) }
+  if (keys.missing.length) return notice('Uploading pictures needs your keys for Backblaze B2.', [['Enter them', askForKeys], ['Cancel', () => {}]])
+  addPictures(view, pictures, Math.min(pos, view.state.doc.length), keys.altText)
+}
+function askForKeys() {
+  if ($('panel').hidden) $('setup').click()
+  $('uploads').scrollIntoView({ block: 'nearest' })
+  $('keys').focus()
+}
+
 function setUpControls() {
+  movable($('pictures'))
+  $('close-pictures').onclick = $('pictures-done').onclick = () => { closePictures(view); view.focus() }
   addIcons()
   for (const { id, key, run } of BUTTONS) {
     const b = $(id)
@@ -505,7 +568,7 @@ function setUpControls() {
     name = nameField.value.trim() || 'Untitled.md'
     if (!/\.\w+$/.test(name)) name += '.md'
     keepDraft()
-    showSaved()
+    showName()
   }
   nameField.onkeydown = e => { if (e.key === 'Enter') view.focus() }
 
@@ -514,7 +577,22 @@ function setUpControls() {
     if (e.key === 's') { e.preventDefault(); saveCommand() }
     if (e.key === 'o') { e.preventDefault(); $('open').click() }
   })
-  addEventListener('dragover', e => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() }, true)
+  addEventListener('dragover', e => {
+    if (!e.dataTransfer?.types.includes('Files')) return
+    e.preventDefault()
+    const onPage = $('desk').contains(e.target as Node) && [...e.dataTransfer.items].some(i => i.type.startsWith('image/'))
+    hover(view, files.desktop && onPage ? { x: e.clientX, y: e.clientY } : null)
+  }, true)
+  addEventListener('dragleave', e => { if (!e.relatedTarget) hover(view, null) }, true)
+  addEventListener('paste', e => {
+    // Text copied together with a picture of it, as word processors do, is pasted as text.
+    if (!view.contentDOM.contains(e.target as Node) || !e.clipboardData || e.clipboardData.types.some(t => t.startsWith('text/'))) return
+    const pictures = [...e.clipboardData.files].filter(isPicture)
+    if (!pictures.length) return
+    e.preventDefault()
+    e.stopPropagation()
+    takePictures(pictures, view.state.selection.main.head)
+  }, true)
   // Links in rendered HTML must not navigate the app away; ⌘ or Ctrl opens them.
   addEventListener('click', e => {
     const a = (e.target as Element).closest?.('a[href]') as HTMLAnchorElement | null
@@ -527,6 +605,9 @@ function setUpControls() {
     if (!file) return
     e.preventDefault()
     e.stopPropagation()
+    hover(view, null)
+    const pictures = [...e.dataTransfer!.files].filter(isPicture)
+    if (pictures.length) return takePictures(pictures, view.posAtCoords({ x: e.clientX, y: e.clientY }, false))
     if (files.desktop) files.desktop.openDropped(file)
     else replaceDocument(() => openFile(file))
   }, true)
@@ -585,7 +666,7 @@ async function start() {
   setUpZoom()
   setUpControls()
   if (desktop) setUpDesktop()
-  showSaved()
+  showName()
   performance.mark('ready')
   if (import.meta.env.DEV || import.meta.env.MODE === 'perf' || desktop) window.foolscap = {
     view, layoutField,
@@ -607,7 +688,7 @@ async function start() {
     if (handle) {
       if (await handle.ready(false)) { diskReady = true; await checkDisk() }
       else notice(`${name} is open, but this browser needs your permission to write to it again.`, [['Reconnect', () => { connect() }]])
-      showSaved()
+      showName()
     }
   }
 }

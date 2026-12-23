@@ -32,7 +32,7 @@
 html, body { height: 100%; margin: 0 }
 body { cursor: default; -webkit-user-select: none; user-select: none; overscroll-behavior: none; background: var(--desk); color: var(--ink); font: 14px/1.4 var(--ui); overflow: hidden }
 /* Only text that can be edited can be selected. */
-:is(input, .cm-content) { -webkit-user-select: text; user-select: text }
+:is(input, textarea, .cm-content) { -webkit-user-select: text; user-select: text }
 :is(img, a, svg) { -webkit-user-drag: none }
 [hidden] { display: none !important }
 
@@ -47,20 +47,20 @@ body { cursor: default; -webkit-user-select: none; user-select: none; overscroll
 }
 .doc { display: flex; align-items: center; gap: 10px; min-width: 0 }
 /* The desktop app has a title bar for this. */
-.desktop #name { display: none }
+.desktop .doc { display: none }
 #name { font: 600 14px var(--ui); color: var(--ink); background: none; border: 1px solid transparent; border-radius: 0; padding: 3px 6px; text-align: right; field-sizing: content; min-width: 90px; max-width: 40vw }
 #name:not(:read-only):is(:hover, :focus) { border-color: var(--sunken); background: var(--field) }
-#saved { color: var(--soft); white-space: nowrap }
 nav { display: flex; flex-wrap: wrap; gap: 3px }
 button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; padding: 8px 10px; cursor: default }
-:is(#bar, #status, #panel, #notice, .cm-panel) button:not([name=close]) {
+:is(#bar, #status, #panel, #pictures, #notice, .cm-panel) button:not([name=close]) {
   display: flex; align-items: center; gap: 6px; background: var(--bar); font-size: 13px; line-height: 18px; --y: 3px; --x: 8px; padding: var(--y) var(--x);
   border: 1px solid; border-color: var(--raised); box-shadow: inset -1px -1px var(--shade);
 }
 /* Pressed: the light comes from the other side and the label moves. */
-:is(#bar, #status, #panel, #notice, .cm-panel) button:not([name=close]):is(:active, [aria-expanded=true], [aria-pressed=true]) {
+:is(#bar, #status, #panel, #pictures, #notice, .cm-panel) button:not([name=close]):is(:active, [aria-expanded=true], [aria-pressed=true]) {
   border-color: var(--dark-edge) var(--lit) var(--lit) var(--dark-edge); box-shadow: inset 1px 1px var(--shade); padding: calc(var(--y) + 1px) calc(var(--x) - 1px) calc(var(--y) - 1px) calc(var(--x) + 1px);
 }
+#pictures button:disabled { color: var(--faint) }
 /* An etched line between groups. */
 .divider { width: 2px; margin: 2px 4px; background: linear-gradient(90deg, var(--shade) 50%, var(--lit) 50%) }
 #bar nav button { --x: 5px }
@@ -70,25 +70,26 @@ button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; p
 :is(button, input, select):focus-visible { outline: 1px dotted var(--ink); outline-offset: 1px }
 button:focus-visible { outline-offset: -4px }
 /* Windows and messages on top of the desk. */
-#panel:focus { outline: 1px solid #000 }
-#panel, #notice, #scaler .cm-panels.cm-panels-top {
+:is(#panel, #pictures):focus { outline: 1px solid #000 }
+:is(#panel, #pictures), #notice, #scaler .cm-panels.cm-panels-top {
   background: var(--bar); color: var(--ink); border: 1px solid; border-color: var(--raised); outline: 1px solid #000;
   box-shadow: inset -1px -1px var(--shade), 4px 4px 0 #0004;
 }
-#panel { position: absolute; z-index: 6; max-height: calc(100vh - 8px); display: flex; flex-direction: column; width: min(300px, calc(100vw - 24px)); padding: 3px; font-size: 12px }
-#panel .title { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 2px 7px; background: var(--title); color: #fff; font-weight: 700; font-size: 13px }
-#panel .title button { --y: 1px; --x: 1px }
+:is(#panel, #pictures) { position: absolute; z-index: 6; max-height: calc(100vh - 8px); display: flex; flex-direction: column; width: min(300px, calc(100vw - 24px)); padding: 3px; font-size: 12px }
+:is(#panel, #pictures) .title { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 2px 7px; background: var(--title); color: #fff; font-weight: 700; font-size: 13px }
+:is(#panel, #pictures) .title button { --y: 1px; --x: 1px }
 /* Grey while the cursor is in the text or elsewhere. */
-#panel:not(:focus-within) .title { background: linear-gradient(90deg, #808080, #b5b5b5) }
-#panel .body { overflow: auto; min-height: 0; display: grid; gap: 10px; padding: 10px 8px 8px }
-#panel fieldset { display: grid; gap: 9px; margin: 0; min-width: 0; padding: 6px 10px 10px; border: 1px solid var(--shade); box-shadow: 1px 1px var(--lit), inset 1px 1px var(--lit) }
-#panel legend { padding: 0 4px; margin-left: -4px }
-#panel label { display: grid; gap: 3px; align-content: end }
-#panel label.check { display: flex; align-items: center; gap: 7px; justify-self: start }
-#panel .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
-#done { justify-self: end; min-width: 76px; justify-content: center }
+:is(#panel, #pictures):not(:focus-within) .title { background: linear-gradient(90deg, #808080, #b5b5b5) }
+:is(#panel, #pictures) .body { overflow: auto; min-height: 0; display: grid; gap: 10px; padding: 10px 8px 8px }
+:is(#panel, #pictures) fieldset { display: grid; gap: 9px; margin: 0; min-width: 0; padding: 6px 10px 10px; border: 1px solid var(--shade); box-shadow: 1px 1px var(--lit), inset 1px 1px var(--lit) }
+:is(#panel, #pictures) legend { padding: 0 4px; margin-left: -4px }
+:is(#panel, #pictures) label { display: grid; gap: 3px; align-content: end }
+:is(#panel, #pictures) label.check { display: flex; align-items: center; gap: 7px; justify-self: start }
+:is(#panel, #pictures) .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px }
+:is(#done, #pictures-done) { justify-self: end; min-width: 76px; justify-content: center }
 /* Fields look cut into the surface. */
-#panel :is(input, select), #scaler .cm-panel .cm-textfield {
+:is(#panel, #pictures) :is(input, select, textarea), #scaler .cm-panel .cm-textfield {
   appearance: none; font: 13px/18px var(--ui); color: var(--ink); background: var(--field); width: 100%; height: 24px; margin: 0; padding: 2px 5px;
   border: 1px solid; border-color: var(--sunken); border-radius: 0; box-shadow: inset 1px 1px var(--dark-edge);
 }
@@ -120,6 +121,16 @@ input[type=checkbox] {
   background: var(--field); border: 1px solid; border-color: var(--sunken); border-radius: 0; box-shadow: inset 1px 1px var(--dark-edge);
 }
 input[type=checkbox]:checked::before { content: ''; width: 9px; height: 9px; translate: .5px .5px; background: var(--ink); clip-path: polygon(0 34%, 34% 67%, 100% 0, 100% 34%, 34% 100%, 0 67%) }
+#panel textarea { height: auto; resize: vertical; font: 11px/16px 'IBM Plex Mono', monospace; white-space: pre; overflow: auto; scrollbar-width: none }
+#panel textarea::placeholder { color: var(--faint) }
+#pictures { right: 28px; bottom: 44px }
+#picture-list { display: grid; gap: 10px }
+:is(#panel, #pictures) output { color: var(--ink); overflow-wrap: anywhere }
+[data-state=failed] output { color: light-dark(#a00000, #ff9c8f) !important }
+/* Blocks that fill up one by one. */
+progress { appearance: none; width: 100%; height: 18px; border: 1px solid; border-color: var(--sunken); background: var(--field) }
+progress::-webkit-progress-bar { background: var(--field); padding: 2px }
+progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, light-dark(#000080, #8fa8ff) 0 8px, #0000 0 10px) }
 #notice { position: absolute; z-index: 7; top: 52px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
 
 #status {
@@ -181,6 +192,12 @@ input[type=checkbox]:checked::before { content: ''; width: 9px; height: 9px; tra
 .gap-foot, .sheet-foot { position: absolute; font: 400 12px/16px var(--plain); color: var(--faint); text-align: center; left: 0; right: 0 }
 .gap-foot { bottom: calc(var(--my) + 28px + var(--my) / 2 - 8px) }
 .filler .gap-foot { bottom: calc(var(--my) / -2 - 8px) }
+
+/* Where a picture will go. */
+.picture-places { pointer-events: none }
+.picture-places > * { position: absolute; border-left: 3px solid var(--blue); margin-left: -1px }
+.picture-places > .waiting { animation: waiting 1s steps(2, jump-none) infinite }
+@keyframes waiting { from { opacity: 1 } to { opacity: .25 } }
 
 /* ---- typeset text. Every inline style leaves line height alone, so all lines
    of a block are equally tall and a block's height is lines × line height. */
@@ -272,7 +289,7 @@ input[type=checkbox]:checked::before { content: ''; width: 9px; height: 9px; tra
 #measure { position: absolute; left: -9999px; top: 0; visibility: hidden; contain: layout style }
 #paper-out { display: none }
 @media (max-width: 640px) {
-  #saved, nav span { display: none }
+  nav span { display: none }
   #zoom { width: 70px } #fit, .words { display: none } #count span { padding: 1px 5px }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important } }

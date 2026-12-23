@@ -29,7 +29,10 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
 - **The toolbar** has headings, bold, italic, strikethrough, code, quotations and code blocks. The shortcuts are in the buttons’ tooltips. Without a selection, inline styles apply to the word at the cursor, or to what is typed next.
 - **The status bar** has the current page, the number of pages, the word count and the zoom. *Fit* makes the page as wide as the window, up to 100%.
-- **Page setup** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified, indented and set in Times New Roman by default. Justified paragraphs are broken into lines as a whole (Knuth–Plass), so that word spaces are as even as possible; an edit can therefore move earlier line breaks of the same paragraph. Long words in them are hyphenated, for English, German, French or Spanish. Text in scripts such as Arabic, Thai or Chinese is left to the browser’s line breaking. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
+- **Quotes and dashes** become typographic while you type: `"` and `'` turn into “ ” ‘ ’, `--` into – and `---` into —. Undo gives back what was typed. *Settings* can turn this off, and has buttons that convert the whole document in either direction. Code, link addresses, HTML tags and front matter are left alone.
+- **Pictures** dropped on the page or pasted are uploaded to Backblaze B2 (desktop app only), in the sizes and formats of the `/blog-images` page in ninoes. Their HTML goes into the text once the upload is complete; until then a mark shows the place. Alt text can be typed in the window that opens, or written by Claude.
+- **The keys for that** are entered in *Settings*, one `NAME=value` per line: `B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `BUCKET_NAME`, `BUCKET_URL` and, for alt text, `ANTHROPIC_API_KEY`. They are encrypted with the system’s keychain and the page cannot read them back. B2’s master key does not work; make an application key that can write to the bucket.
+- **Settings** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified, indented and set in Times New Roman by default. Justified paragraphs are broken into lines as a whole (Knuth–Plass), so that word spaces are as even as possible; an edit can therefore move earlier line breaks of the same paragraph. Long words in them are hyphenated, for English, German, French or Spanish. Text in scripts such as Arabic, Thai or Chinese is left to the browser’s line breaking. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
 - Files are saved about a second after you stop typing. If another program changed the file in the meantime, the app asks instead of overwriting it.
 
 ## How it works
@@ -49,11 +52,14 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/reveal.ts` | Hides and shows control characters, pinning line breaks to the measured ones |
 | `src/format.ts` | Inline styles, headings, quotations and code blocks |
 | `src/hyphenate.ts` | Finds where words can be hyphenated |
+| `src/quotes.ts`, `src/smart.ts` | Typographic quotes and dashes: what to change, and doing so in the editor |
+| `src/pictures/` | Encodes pictures in workers and inserts their HTML. The worker is built as a file of its own, `encoder.js`, and read on first use |
 | `src/icons.ts` | The toolbar’s icons, as pixels in text |
 | `src/sourcebox.ts` | The floating source editor |
 | `src/print.ts` | Printed pages and PDF, from the same layout |
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
 | `electron/` | Windows, menus, dialogs, file access. `bridge.ts` has the types both sides share |
+| `electron/keys.ts`, `b2.ts`, `alttext.ts` | The stored keys, uploads, and alt text from Claude |
 
 An edit costs about the same in a long document as in a short one:
 
@@ -80,6 +86,5 @@ The last three run TypeScript directly, which needs Node 22.18 or later. The edi
 ## Known limits
 
 - A table, image or HTML block never splits. One taller than a page is cut off at the bottom of that page.
-- Justified text has no hyphenation, so narrow columns can get wide spaces.
 - A single paragraph of many thousands of words responds more slowly (25 to 50 ms per keystroke at 14,000 words), because it is redrawn as a whole.
 - Footnotes and maths are shown as plain text.

@@ -3,6 +3,8 @@ import fs from 'fs/promises'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import type { Calls, Command } from './bridge'
+import { checkB2, upload } from './b2'
+import { forgetKeys, missing, readKeys, status, storeKeys } from './keys'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
 const isMac = process.platform === 'darwin'
@@ -127,6 +129,17 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
     await fs.writeFile(r.filePath, await win.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true }))
     return r.filePath
   },
+  keys: async () => status(await readKeys()),
+  storeKeys: async (_e, text) => {
+    const keys = await storeKeys(String(text))
+    if (!missing(keys).length) await checkB2(keys)
+    return status(keys)
+  },
+  forgetKeys: async () => { await forgetKeys(); return status({}) },
+  encoder: () => fs.readFile(path.join(__dirname, 'encoder.js'), 'utf8'),
+  upload: async (_e, key, bytes) => upload(await readKeys(), String(key), bytes),
+  // The library for this is large, so it is loaded on first use.
+  altText: async (_e, key) => (await import('./alttext')).writeAltText(await readKeys(), String(key)),
 }
 for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f as (e: Event, ...args: unknown[]) => unknown)
 ipcMain.handle('openDropped', async (_e, file: string) => { if (/\.(md|markdown|txt)$/i.test(file)) await openWindow({ file }) })
@@ -152,7 +165,7 @@ function buildMenu() {
         item('Save', 'CmdOrCtrl+S', 'save'),
         item('Save As…', 'CmdOrCtrl+Shift+S', 'saveAs'),
         { type: 'separator' },
-        item('Page Setup…', 'CmdOrCtrl+Shift+P', 'setup'),
+        item('Settings…', 'CmdOrCtrl+,', 'setup'),
         item('Export as PDF…', 'CmdOrCtrl+Shift+E', 'pdf'),
         item('Print…', 'CmdOrCtrl+P', 'print'),
         { type: 'separator' },

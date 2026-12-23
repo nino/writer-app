@@ -13,7 +13,7 @@
       <button id="open" type="button" title="Open" aria-label="Open"></button>
       <button id="save" type="button" title="Save" aria-label="Save"></button>
       <button id="print" type="button" title="Print or PDF"><span>Print or PDF</span></button>
-      <button id="setup" type="button" aria-expanded="false" aria-controls="panel" title="Page setup"><span>Page setup</span></button>
+      <button id="setup" type="button" aria-expanded="false" aria-controls="panel" title="Settings"><span>Settings</span></button>
       <i class="divider"></i>
       <button id="h1" type="button" aria-label="Heading 1" title="Heading 1" aria-pressed="false"></button>
       <button id="h2" type="button" aria-label="Heading 2" title="Heading 2" aria-pressed="false"></button>
@@ -29,12 +29,11 @@
     </nav>
     <div class="doc">
       <input id="name" aria-label="File name" spellcheck="false" autocomplete="off">
-      <span id="saved" role="status"></span>
     </div>
   </header>
   <div id="notice" role="alert" hidden></div>
-  <form id="panel" hidden role="dialog" aria-label="Page setup" tabindex="-1">
-    <div class="title"><span>Page setup</span><button id="close-setup" type="button" aria-label="Close"></button></div>
+  <form id="panel" class="window" hidden role="dialog" aria-label="Settings" tabindex="-1">
+    <div class="title"><span>Settings</span><button id="close-setup" type="button" aria-label="Close"></button></div>
     <div class="body">
       <fieldset><legend>Paper</legend>
         <label>Size <select id="paper" name="paper"></select></label>
@@ -63,9 +62,27 @@
         <label class="check"><input id="justify" name="justify" type="checkbox"> Justify text</label>
         <label>Hyphenation of justified text <select id="hyphens" name="hyphens"></select></label>
       </fieldset>
+      <fieldset><legend>Quotes and dashes</legend>
+        <label class="check"><input id="smart" name="smart" type="checkbox"> Make them typographic while typing</label>
+        <div>Convert the whole document</div>
+        <div class="buttons">
+          <button id="smarten" type="button" title="“Quotes”, en – and em — dashes">Smart “ ” – —</button>
+          <button id="plainen" type="button" title="&quot;Quotes&quot;, en -- and em --- dashes">Plain " " -- ---</button>
+        </div>
+        <output id="converted" hidden></output>
+      </fieldset>
+      <fieldset id="uploads" hidden><legend>Picture uploads</legend>
+        <output id="key-status"></output>
+        <label>Keys for Backblaze B2 <textarea id="keys" rows="5" spellcheck="false" autocomplete="off"></textarea></label>
+        <div class="buttons"><button id="store-keys" type="button">Store keys</button><button id="forget-keys" type="button">Forget keys</button></div>
+      </fieldset>
       <button id="done" type="button">Close</button>
     </div>
   </form>
+  <div id="pictures" class="window" hidden role="dialog" aria-label="Pictures" tabindex="-1">
+    <div class="title"><span>Pictures</span><button id="close-pictures" type="button" aria-label="Close"></button></div>
+    <div class="body"><div id="picture-list"></div><button id="pictures-done" type="button">Close</button></div>
+  </div>
   <main id="desk"><div id="scaler"></div></main>
   <footer id="status">
     <div id="count" aria-live="off"></div>

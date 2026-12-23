@@ -17,6 +17,12 @@ const desktop: Desktop = {
   close: call('close'),
   stay: call('stay'),
   pdf: call('pdf'),
+  keys: call('keys'),
+  storeKeys: call('storeKeys'),
+  forgetKeys: call('forgetKeys'),
+  encoder: call('encoder'),
+  upload: call('upload'),
+  altText: call('altText'),
   openDropped: file => ipcRenderer.invoke('openDropped', webUtils.getPathForFile(file)),
   onCommand: f => { ipcRenderer.on('command', (_e, name: Command) => f(name)) },
 }

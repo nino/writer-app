@@ -2,6 +2,7 @@
  *
  * Inline marks cannot span lines or overlap halfway in markdown, so a selection is cut
  * into segments that can each be wrapped, and marks already there are merged. */
+import { smartQuote } from './smart'
 import { StateEffect, StateField, type ChangeSpec, type EditorState } from '@codemirror/state'
 import { EditorView, type Command } from '@codemirror/view'
 import { layoutField, openBox, place, unitIndexAt, type Placed } from './layout'
@@ -205,6 +206,7 @@ const typing = EditorView.inputHandler.of((view, from, to, text) => {
   // Code goes innermost, as nothing else applies inside it.
   const styles = [...view.state.field(pending)].sort((a, b) => +(a === 'code') - +(b === 'code'))
   if (!styles.length || !text || /\n/.test(text)) return false
+  if (!styles.includes('code')) text = smartQuote(view.state, from, text)
   const lead = /^\s*/.exec(text)![0], rest = text.slice(lead.length)
   const open = rest && styles.map(s => STYLES[s].mark).join('')
   const close = rest && styles.map(s => STYLES[s].mark).reverse().join('')

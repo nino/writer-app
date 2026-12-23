@@ -20,6 +20,8 @@ export interface Settings {
   justify: boolean
   /** Language to hyphenate justified text in, or 'none'. */
   hyphens: string
+  /** Typographic quotes and dashes while typing. */
+  smart: boolean
   /** 'fit' or a percentage. */
   zoom: string
 }
@@ -42,7 +44,7 @@ export const FONTS: Record<string, { label: string; css: string }> = {
 
 export const DEFAULTS: Settings = {
   paper: 'a4', customW: 210, customH: 297, marginX: 25, marginY: 25,
-  font: 'times', size: 12, leading: 1.5, gap: 0.5, paragraphs: 'indent', indent: 1.5, justify: true, hyphens: 'en-gb', zoom: 'fit',
+  font: 'times', size: 12, leading: 1.5, gap: 0.5, paragraphs: 'indent', indent: 1.5, justify: true, hyphens: 'en-gb', smart: true, zoom: 'fit',
 }
 
 /** What to store: only the settings that differ, so that the rest follow the defaults if those change. */
@@ -53,7 +55,7 @@ export const chosen = (s: Settings): Partial<Settings> =>
  * the defaults of the time, which are left out here because nobody chose them. */
 export function restore(json: string | null): Settings {
   const saved: Partial<Settings> = JSON.parse(json ?? '{}')
-  if (Object.keys(DEFAULTS).every(k => k in saved || k === 'hyphens')) {
+  if (Object.keys(DEFAULTS).every(k => k in saved || k === 'hyphens' || k === 'smart')) {
     const old: Partial<Settings> = { font: 'serif', paragraphs: 'gap', justify: false }
     for (const k of Object.keys(old) as (keyof Settings)[]) if (saved[k] === old[k]) delete saved[k]
   }
