@@ -183,6 +183,71 @@ await Promise.all([
     const texts = await Promise.all(last.app.windows().map(async p => { await p.waitForFunction(() => window.foolscap); return await text(p) + '|' + await p.locator('#notice').innerText() }))
     ok(texts.some(t => t.startsWith('not coming back')) && texts.some(t => t.includes('Couldn’t open other.md')), texts.map(t => t.slice(-80)).join('\n'))
   }),
+  test('one settings window serves all documents', async ({ dir, file, launch }) => {
+    const other = path.join(dir, 'other.md')
+    fs.writeFileSync(file, '"One" -- two')
+    fs.writeFileSync(other, '"Three"')
+    const { app, page, menu } = await launch(file)
+    let next = app.waitForEvent('window')
+    await app.evaluate(({ app }, f) => { app.emit('open-file', { preventDefault() {} }, f) }, other)
+    const second = await next
+    await second.waitForFunction(() => window.foolscap)
+    next = app.waitForEvent('window')
+    await page.locator('#setup').click()
+    const settings = await next, win = await app.browserWindow(settings)
+    const bounds = () => win.evaluate((w: Electron.BrowserWindow) => ({ ...w.getBounds(), visible: w.isVisible() }))
+    const form = () => settings.locator('#panel').evaluate((e: HTMLElement) => ({ width: e.offsetWidth + 5, height: e.offsetHeight + 5 }))
+    const fits = async () => { const a = await bounds(), b = await form(); return a.visible && a.width === b.width && Math.abs(a.height - b.height) <= 1 }
+    await until(fits, 'as large as its contents')
+    const { height } = await bounds()
+    await settings.locator('#paper').selectOption('custom')
+    await until(async () => (await bounds()).height > height && await fits(), 'grows with its contents')
+    // The corner of the shadow is see-through, and the title bar is not.
+    const pixels = await win.evaluate(async (w: Electron.BrowserWindow) => {
+      const image = await w.webContents.capturePage(), { width, height } = image.getSize(), b = image.toBitmap()
+      const at = (x: number, y: number) => b[(y * width + x) * 4 + 3]
+      return [at(width - 1, 0), at(0, height - 1), at(width - 2, height - 2), at(20, 10)]
+    })
+    eq([pixels[0], pixels[1], pixels[2] > 0 && pixels[2] < 128, pixels[3]], [0, 0, true, 255], 'transparent')
+
+    // Both documents follow, and keep a zoom of their own.
+    const width = (p: Page) => p.evaluate(() => document.querySelector<HTMLElement>('.typo')!.offsetWidth)
+    await second.locator('#zoom-in').click()
+    const zoom = await second.locator('#percent').innerText()
+    await settings.locator('#paper').selectOption('a5')
+    await until(async () => await width(page) === 559 && await width(second) === 559, 'both are A5')
+    eq(await second.locator('#percent').innerText(), zoom, 'zoom')
+    ok(await page.locator('#percent').innerText() !== zoom || zoom === '100%', 'zoom of the other')
+    eq(await settings.evaluate(() => { const s = JSON.parse(localStorage['foolscap.settings']); return [s.paper, typeof s.zoom] }), ['a5', 'string'], 'stored')
+
+    // The buttons work on the document used last.
+    const use = async (p: Page) => { await (await app.browserWindow(p)).evaluate((w: Electron.BrowserWindow) => { w.focus(); w.emit('focus') }) }
+    await use(page)
+    await settings.evaluate(() => dispatchEvent(new Event('focus')))
+    await settings.locator('#smarten').click()
+    await until(async () => (await settings.locator('#converted').innerText()).startsWith('3 places'), 'converted')
+    eq([await text(page), await text(second)], ['“One” – two', '"Three"'])
+
+    // Asking again, from anywhere, shows the same window.
+    await second.locator('#setup').click(); await menu('Settings…')
+    await new Promise(r => setTimeout(r, 400))
+    eq(app.windows().length, 3, 'windows')
+    // It opens where it was left.
+    await win.evaluate((w: Electron.BrowserWindow) => { w.setPosition(222, 33) })
+    await until(async () => (await bounds()).x === 222, 'moved')
+    await settings.locator('#keys').press('Escape').catch(() => {}) // it is gone before the key is released
+    await until(() => app.windows().length === 2, 'closed')
+    next = app.waitForEvent('window')
+    await second.locator('#setup').click()
+    const again = await app.browserWindow(await next)
+    await until(() => again.evaluate((w: Electron.BrowserWindow) => w.isVisible()), 'shown')
+    const { x, y } = await again.evaluate((w: Electron.BrowserWindow) => w.getBounds())
+    eq([x, y], [222, 33])
+    // On its own it does not keep the app running.
+    const gone = app.waitForEvent('close')
+    for (const p of [page, second]) await (await app.browserWindow(p)).evaluate((w: Electron.BrowserWindow) => { w.close() }).catch(() => {})
+    await gone
+  }),
   test('exports a PDF, resolves relative images, refuses other files', async ({ dir, file, launch }) => {
     fs.writeFileSync(path.join(dir, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40"/></svg>')
     fs.writeFileSync(file, 'one\n\n![alt](pic.svg)\n\n\\newpage\n\ntwo')
@@ -249,18 +314,22 @@ await Promise.all([
       foolscap.view.contentDOM.dispatchEvent(new DragEvent('drop', init))
     })
     await drop()
+    const opened = app.waitForEvent('window')
     await page.getByRole('button', { name: 'Enter them' }).click()
-    const field = page.locator('#keys'), says = page.locator('#key-status')
+    const settings = await opened
+    const field = settings.locator('#keys'), says = settings.locator('#key-status')
+    await until(() => field.evaluate(e => e === document.activeElement), 'the field for the keys has the cursor')
+    eq(await field.evaluate(e => getComputedStyle(e).outlineStyle), 'dotted')
     await field.fill('export B2_APPLICATION_KEY_ID=id\nB2_APPLICATION_KEY="wrong"\nBUCKET_NAME=pictures\nBUCKET_URL=https://files.example')
-    await page.locator('#store-keys').click()
+    await settings.locator('#store-keys').click()
     await until(async () => (await says.innerText()).includes('didn’t accept'), 'a wrong key is reported')
     await field.fill('B2_APPLICATION_KEY=secret\nANTHROPIC_API_KEY=sk-test')
-    await page.locator('#store-keys').click()
+    await settings.locator('#store-keys').click()
     await until(async () => (await says.innerText()).includes('bucket pictures'), 'keys stored')
     eq(await field.inputValue(), '')
     ok(!JSON.stringify(await page.evaluate(() => [desktop!.keys(), { ...localStorage }])).includes('secret'), 'the page cannot see the key')
     ok(!fs.readFileSync(path.join(dir, 'profile', 'keys')).includes('secret'), 'the key is not on disk as text')
-    await page.locator('#done').click()
+    await settings.locator('#done').click()
 
     await drop()
     await page.locator('.picture-places .waiting').waitFor({ state: 'attached' })

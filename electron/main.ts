@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeTheme, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, Menu, dialog, ipcMain, screen, shell, nativeTheme, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import fs from 'fs/promises'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
@@ -12,7 +12,7 @@ const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
 
 /** Per window: the file it holds, the files it may touch, and whether it may close. */
-interface State extends Remembered { allowed: Set<string>; mayClose: boolean; first: boolean }
+interface State extends Remembered { allowed: Set<string>; mayClose: boolean; first: boolean; name: string }
 const windows = new Map<BrowserWindow, State>()
 /** The windows to bring back at the next start, the front one last. Those that close because the app quits stay in it. */
 let session: State[] = []
@@ -22,10 +22,14 @@ function remember(now = false) {
   if (now) writeSession(session)
   else sessionTimer = setTimeout(() => writeSession(session), 500)
 }
+/** The document window used last. */
+const front = () => [...windows].find(([, s]) => s === session.at(-1))?.[0]
 let quitting = false
 let nextId = 1
 
 const real = (p: string) => fs.realpath(p).catch(() => path.resolve(p))
+
+const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true }
 
 async function openWindow({ file = null, draft, bounds, shape, place }: Partial<Remembered> = {}) {
   if (file) {
@@ -37,18 +41,19 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
     app.addRecentDocument(file)
   }
   const first = windows.size === 0
-  const near = BrowserWindow.getFocusedWindow()?.getBounds()
+  const near = front()?.getBounds()
   const win = new BrowserWindow({
     width: 980, height: 1040, minWidth: 420, minHeight: 320,
     ...(bounds ? onScreen(bounds) : near && { x: near.x + 24, y: near.y + 24 }),
     title: file ? path.basename(file) : 'Untitled',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#191b1a' : '#cfd2cc',
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
+    webPreferences,
   })
   const state: State = {
     file, allowed: new Set(file ? [file] : []), mayClose: false,
     // The first untitled window continues the last draft; later ones start their own.
     draft: draft ?? (first && !file ? 'main' : `${Date.now()}-${nextId++}`), first, place,
+    name: file ? path.basename(file) : 'Untitled',
   }
   windows.set(win, state)
   session.push(state)
@@ -67,21 +72,73 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
     // Except on macOS, closing the last window quits the app.
     if (!quitting && (isMac || windows.size)) session = session.filter(s => s !== state)
     remember(true)
+    answerConversion(null)
+    // The settings alone do not keep the app running.
+    if (!isMac && !windows.size) settings?.destroy()
   })
   win.on('close', e => {
     if (state.mayClose || win.webContents.isCrashed()) return
     e.preventDefault()
     win.webContents.send('command', quitting ? 'quit' : 'close')
   })
+  load(win)
+  return win
+}
+
+function load(win: BrowserWindow, hash = '') {
   win.webContents.on('will-navigate', e => e.preventDefault())
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
-  if (DEV) win.loadURL(DEV)
-  else win.loadFile(path.join(__dirname, '../dist/index.html'))
-  return win
+  if (DEV) win.loadURL(DEV + (hash && '#' + hash))
+  else win.loadFile(path.join(__dirname, '../dist/index.html'), { hash })
 }
+
+// ---- settings
+
+/** There is one settings window for all documents. The page draws its frame, title bar and shadow. */
+let settings: BrowserWindow | null = null
+/** Where it goes when it opens: where it was last, or below the button that opened it. */
+let settingsAt: { x: number; y: number } | null = null
+let settingsPart: 'uploads' | undefined
+
+function openSettings(at?: { x: number; y: number }, part?: 'uploads') {
+  if (settings) {
+    settings.show()
+    if (part) settings.webContents.send('command', part)
+    return
+  }
+  settingsAt ??= at ?? null
+  settingsPart = part
+  const win = settings = new BrowserWindow({
+    width: 305, height: 600, show: false, title: 'Settings',
+    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, roundedCorners: false, thickFrame: false,
+    resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+    webPreferences,
+  })
+  win.on('move', () => { if (win.isVisible()) { const { x, y } = win.getBounds(); settingsAt = { x, y } } })
+  win.on('closed', () => {
+    settings = null
+    if (!quitting) front()?.focus()
+  })
+  load(win, 'settings')
+}
+
+/** Gives the settings window the size of its contents, and shows it once that is known. */
+function fitSettings(win: BrowserWindow, width: number, height: number) {
+  const now = win.getBounds(), { x, y } = win.isVisible() ? now : settingsAt ?? now
+  const { workArea: a } = screen.getDisplayNearestPoint({ x, y })
+  // It moves only if it would reach past the bottom of the screen.
+  const top = Math.max(a.y, Math.min(y, a.y + a.height - height))
+  const left = win.isVisible() ? x : Math.max(a.x, Math.min(x, a.x + a.width - width))
+  win.setBounds({ x: left, y: top, width, height })
+  if (win.isVisible()) return
+  win.show()
+  if (settingsPart) win.webContents.send('command', settingsPart)
+}
+
+let answerConversion = (_n: number | null) => {}
 
 type Event = IpcMainInvokeEvent
 const winOf = (e: Event) => BrowserWindow.fromWebContents(e.sender)!
@@ -132,6 +189,7 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
   place: async (e, place) => { stateOf(e).place = place; remember() },
   title: async (e, name, edited) => {
     const win = winOf(e)
+    stateOf(e).name = String(name)
     win.setTitle(edited && !isMac ? `${name} (edited)` : name)
     win.setDocumentEdited(!!edited)
   },
@@ -177,6 +235,27 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
   upload: async (_e, key, bytes) => upload(await readKeys(), String(key), bytes),
   // The library for this is large, so it is loaded on first use.
   altText: async (_e, key) => (await import('./alttext')).writeAltText(await readKeys(), String(key)),
+  settings: async (e, at, part) => {
+    const { x, y } = winOf(e).getContentBounds()
+    openSettings(at && { x: Math.round(x + at.x), y: Math.round(y + at.y) }, part)
+  },
+  fit: async (e, width, height) => { if (winOf(e) === settings) fitSettings(settings, Math.round(width), Math.round(height)) },
+  front: async () => { const win = front(); return { name: win ? windows.get(win)!.name : '', count: windows.size } },
+  convert: async (_e, how) => {
+    const win = front()
+    if (!win) return null
+    answerConversion(null)
+    const answer = new Promise<number | null>(r => { answerConversion = r })
+    win.webContents.send('command', how)
+    return answer
+  },
+  converted: async (_e, n) => answerConversion(n),
+  relay: async (_e, command) => {
+    const win = front()
+    if (!win) return
+    if (command !== 'undo' && command !== 'redo') win.show()
+    win.webContents.send('command', command)
+  },
 }
 for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f as (e: Event, ...args: unknown[]) => unknown)
 ipcMain.handle('openDropped', async (_e, file: string) => { if (/\.(md|markdown|txt)$/i.test(file)) await openWindow({ file }) })
@@ -202,7 +281,11 @@ function buildMenu() {
         item('Save', 'CmdOrCtrl+S', 'save'),
         item('Save As…', 'CmdOrCtrl+Shift+S', 'saveAs'),
         { type: 'separator' },
-        item('Settings…', 'CmdOrCtrl+,', 'setup'),
+        {
+          label: 'Settings…', accelerator: 'CmdOrCtrl+,',
+          // The page knows where its button is.
+          click: () => { const win = front(); settings || !win ? openSettings() : win.webContents.send('command', 'setup') },
+        },
         item('Export as PDF…', 'CmdOrCtrl+Shift+E', 'pdf'),
         item('Print…', 'CmdOrCtrl+P', 'print'),
         { type: 'separator' },

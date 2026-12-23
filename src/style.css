@@ -67,7 +67,7 @@ button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; p
 #bar :is(#print, #setup) { --x: 8px }
 .hyphen::before { content: '-' }
 .icon { display: block; flex: none }
-:is(button, input, select):focus-visible { outline: 1px dotted var(--ink); outline-offset: 1px }
+:is(button, input, select, textarea):focus-visible { outline: 1px dotted var(--ink); outline-offset: 1px }
 button:focus-visible { outline-offset: -4px }
 /* Windows and messages on top of the desk. */
 :is(#panel, #pictures):focus { outline: 1px solid #000 }
@@ -132,6 +132,15 @@ progress { appearance: none; width: 100%; height: 18px; border: 1px solid; borde
 progress::-webkit-progress-bar { background: var(--field); padding: 2px }
 progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, light-dark(#000080, #8fa8ff) 0 8px, #0000 0 10px) }
 #notice { position: absolute; z-index: 7; top: 52px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+
+/* The settings as a window of the desktop app. Everything around the form is transparent. */
+.settings, .settings body { background: none }
+.settings #app { position: static }
+.settings #app > :not(#panel) { display: none }
+.settings #panel { left: 1px; top: 1px; width: 300px; max-height: calc(var(--room) - 10px) }
+.settings #panel .title { background: var(--title); app-region: drag }
+.settings #panel .title button { app-region: no-drag }
+.settings.inactive #panel .title { background: linear-gradient(90deg, #808080, #b5b5b5) }
 
 #status {
   position: relative; z-index: 5; display: flex; justify-content: space-between; gap: 8px; padding: 3px;

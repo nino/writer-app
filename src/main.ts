@@ -5,7 +5,9 @@ import { EditorState, Text } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands'
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
-import { computeMetrics, metricsCSS, chosen, restore, DEFAULTS, PAPERS, FONTS, type Settings } from './settings'
+import { computeMetrics, metricsCSS, type Settings } from './settings'
+import { settings, keepSetting, storedSettings, SETTINGS_KEY } from './stored'
+import { setUpPanel, startSettingsWindow } from './panel'
 import { frontMatter } from './markdown'
 import { setSheet } from './measure'
 import { clearInfo } from './units'
@@ -16,21 +18,18 @@ import { reveal, clicks } from './reveal'
 import { sourceBox } from './sourcebox'
 import { writingKeys } from './keys'
 import { formatting, BUTTONS, keyName } from './format'
-import { LANGUAGES } from './hyphenate'
 import { renderPages } from './print'
 import { addIcons } from './icons'
 import { smartTyping, setSmart, convert } from './smart'
 import { smarten, plainen } from './quotes'
 import { picturePlaces, addPictures, closePictures, errorText, hover, isPicture, uploading } from './pictures/insert'
 import * as files from './files'
-import type { Command, KeyStatus, Place } from '../electron/bridge'
+import type { Command, Conversion, Place } from '../electron/bridge'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
 // ---- page setup
 
-const settings: Settings = { ...DEFAULTS }
-try { Object.assign(settings, restore(localStorage.getItem('foolscap.settings'))) } catch { /* defaults */ }
 setSmart(settings.smart)
 
 const sheetCSS = document.head.appendChild(document.createElement('style'))
@@ -41,6 +40,17 @@ function applyMetrics() {
   const m = computeMetrics(settings)
   sheetCSS.textContent = metricsCSS(m)
   setMetrics(m)
+}
+
+/** Lays the text out again after a change to the settings. */
+async function applySettings(name?: keyof Settings) {
+  setSmart(settings.smart)
+  if (name === 'smart') return
+  const { font } = computeMetrics(settings)
+  if (!fontsReady(font)) await loadFonts(font)
+  applyMetrics()
+  applyZoom()
+  view.dispatch({ effects: relayout.of(null) })
 }
 
 /** Line breaks are only right once the real font is there. */
@@ -78,7 +88,7 @@ function zoomTo(zoom: string) {
   clearTimeout(letGo)
   letGo = window.setTimeout(() => { held = null }, 400)
   settings.zoom = zoom
-  keepSettings()
+  keepSetting('zoom')
   applyZoom()
   const { pos, y, x } = held
   view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: 'center' }) })
@@ -96,8 +106,6 @@ function zoomTo(zoom: string) {
   hold()
 }
 let holding = 0
-
-const keepSettings = () => { try { localStorage.setItem('foolscap.settings', JSON.stringify(chosen(settings))) } catch { /* not kept */ } }
 
 function setUpZoom() {
   const slider = $<HTMLInputElement>('zoom')
@@ -426,76 +434,21 @@ function movable(win: HTMLElement) {
   return { moveTo, keepIn }
 }
 
-function setUpConversion() {
-  const run = (how: typeof smarten) => () => {
-    const n = convert(view, how)
-    $('converted').hidden = false
-    $('converted').textContent = n ? `${n.toLocaleString('en')} ${n === 1 ? 'place' : 'places'} changed. Undo takes it back.` : 'There was nothing to change.'
+/** In the desktop app, the settings have a window of their own. In a browser they are part of the page. */
+function setUpSettings() {
+  const button = $('setup')
+  if (files.desktop) {
+    $('panel').remove()
+    button.removeAttribute('aria-expanded')
+    button.removeAttribute('aria-controls')
+    button.onclick = () => {
+      const r = button.getBoundingClientRect()
+      files.desktop!.settings({ x: r.left, y: r.bottom + 4 })
+      view.focus()
+    }
+    return
   }
-  $('smarten').onclick = run(smarten)
-  $('plainen').onclick = run(plainen)
-}
-
-/** The field for the upload keys. They go to the main process, and are never shown again. */
-function setUpKeys() {
-  const d = files.desktop!, field = $<HTMLTextAreaElement>('keys'), says = $('key-status')
-  $('uploads').hidden = false
-  field.placeholder = 'B2_APPLICATION_KEY_ID=…\nB2_APPLICATION_KEY=…\nBUCKET_NAME=…\nBUCKET_URL=https://…\nANTHROPIC_API_KEY=… (optional)'
-  const show = (k: KeyStatus) => {
-    says.textContent = !k.any ? 'No keys are stored yet.'
-      : k.missing.length ? `Still missing: ${k.missing.join(', ')}.`
-      : `Pictures go to the bucket ${k.bucket}. ${k.altText ? 'Claude can write alt text.' : 'With an Anthropic key, Claude can write alt text.'}`
-    $('forget-keys').hidden = !k.any
-  }
-  const attempt = (call: () => Promise<KeyStatus>) => async () => {
-    try { show(await call()); field.value = '' } catch (e) { says.textContent = errorText(e); $('forget-keys').hidden = false }
-  }
-  attempt(() => d.keys())()
-  $('store-keys').onclick = attempt(() => { says.textContent = 'Checking…'; return d.storeKeys(field.value) })
-  $('forget-keys').onclick = attempt(() => d.forgetKeys())
-}
-
-function setUpPanel() {
-  const panel = $<HTMLFormElement>('panel'), button = $('setup')
-  const options = (o: Record<string, { label: string }>) => Object.entries(o).map(([k, v]) => new Option(v.label, k))
-  $('paper').append(...options(PAPERS), new Option('Custom', 'custom'))
-  $('font').append(...options(FONTS))
-  $('hyphens').append(new Option('None', 'none'), ...options(LANGUAGES))
-  const fields = [...panel.querySelectorAll<HTMLInputElement | HTMLSelectElement>('input, select')]
-  for (const f of fields) {
-    if (f.type === 'checkbox') (f as HTMLInputElement).checked = !!settings[f.name as keyof Settings]
-    else f.value = String(settings[f.name as keyof Settings])
-  }
-  // One highlight for the mouse and the arrow keys.
-  panel.addEventListener('pointermove', e => {
-    const o = (e.target as Element).closest('option')
-    if (o && o !== document.activeElement) o.focus({ preventScroll: true })
-  })
-  const custom = () => {
-    $('custom').hidden = settings.paper !== 'custom'
-    $('for-gap').hidden = settings.paragraphs === 'indent'
-    $('for-indent').hidden = settings.paragraphs !== 'indent'
-    $<HTMLSelectElement>('hyphens').disabled = !settings.justify
-  }
-  custom()
-  panel.addEventListener('input', async e => {
-    const f = e.target as HTMLInputElement
-    if (f.type === 'number' && (f.value === '' || !f.checkValidity())) return
-    if (!(f.name in settings)) return
-    ;(settings as any)[f.name] = f.type === 'checkbox' ? f.checked : f.type === 'number' ? +f.value : f.value
-    keepSettings()
-    if (f.name === 'smart') return setSmart(settings.smart)
-    custom()
-    const m = computeMetrics(settings)
-    if (!fontsReady(m.font)) await loadFonts(m.font)
-    applyMetrics()
-    applyZoom()
-    view.dispatch({ effects: relayout.of(null) })
-  })
-  setUpConversion()
-  if (files.desktop) setUpKeys()
-  $('close-setup').onclick = $('done').onclick = () => { toggle(false); view.focus() }
-  panel.onsubmit = e => e.preventDefault()
+  const panel = $('panel')
   const { moveTo, keepIn } = movable(panel)
   const toggle = (show: boolean) => {
     panel.hidden = !show
@@ -507,8 +460,24 @@ function setUpPanel() {
     else keepIn()
     panel.focus()
   }
+  setUpPanel({ changed: applySettings, convert: async how => convertAll(how), close: () => { toggle(false); view.focus() } })
   button.onclick = () => toggle(panel.hidden === true)
-  panel.addEventListener('keydown', e => { if (e.key === 'Escape') { toggle(false); view.focus() } })
+}
+
+const convertAll = (how: Conversion) => convert(view, how === 'smarten' ? smarten : plainen)
+
+/** Settings made in the settings window, or in another tab. The zoom is up to each window. */
+function followSettings() {
+  const read = () => {
+    const now = { ...storedSettings(), zoom: settings.zoom }
+    if (JSON.stringify(now) === JSON.stringify(settings)) return
+    const onlySmart = JSON.stringify({ ...now, smart: settings.smart }) === JSON.stringify(settings)
+    Object.assign(settings, now)
+    if (!onlySmart) view.plugin(sourceBox)?.close(0)
+    applySettings(onlySmart ? 'smart' : undefined)
+  }
+  addEventListener('storage', e => { if (e.key === SETTINGS_KEY || e.key === null) read() })
+  read()
 }
 
 function printPages() {
@@ -571,6 +540,9 @@ function setUpDesktop() {
     save: saveCommand, saveAs, pdf: exportPDF, close: () => closeWindow(), quit: () => closeWindow(true),
     print: () => $('print').click(),
     setup: () => $('setup').click(),
+    smarten: () => { view.plugin(sourceBox)?.close(0); d.converted(convertAll('smarten')) },
+    plainen: () => { view.plugin(sourceBox)?.close(0); d.converted(convertAll('plainen')) },
+    uploads: () => {},
     find: () => openSearchPanel(view),
     undo: () => { inField() ? document.execCommand('undo') : undo(view) },
     redo: () => { inField() ? document.execCommand('redo') : redo(view) },
@@ -585,11 +557,7 @@ async function takePictures(pictures: File[], pos: number) {
   if (keys.missing.length) return notice('Uploading pictures needs your keys for Backblaze B2.', [['Enter them', askForKeys], ['Cancel', () => {}]])
   addPictures(view, pictures, Math.min(pos, view.state.doc.length), keys.altText)
 }
-function askForKeys() {
-  if ($('panel').hidden) $('setup').click()
-  $('uploads').scrollIntoView({ block: 'nearest' })
-  $('keys').focus()
-}
+const askForKeys = () => { files.desktop!.settings(undefined, 'uploads') }
 
 function setUpControls() {
   movable($('pictures'))
@@ -711,7 +679,8 @@ async function start() {
   whenStale(keys => view.dispatch({ effects: staleBoxes.of(keys) }))
   applyZoom()
   showCount()
-  setUpPanel()
+  setUpSettings()
+  followSettings()
   setUpZoom()
   setUpControls()
   if (desktop) setUpDesktop()
@@ -743,4 +712,5 @@ async function start() {
     }
   }
 }
-start()
+if (location.hash === '#settings') startSettingsWindow()
+else start()

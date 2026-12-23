@@ -32,10 +32,23 @@ export interface Calls {
   /** Uploads one file and returns its public address. */
   upload(key: string, bytes: ArrayBuffer): Promise<string>
   altText(key: string): Promise<string>
+  /** Opens the settings window, or brings it to the front. `at` is a place in the calling window. */
+  settings(at?: { x: number; y: number }, part?: 'uploads'): Promise<void>
+  /** Sent by the settings window: the size it needs. */
+  fit(width: number, height: number): Promise<void>
+  /** Sent by the settings window: which document its buttons are for, and how many are open. */
+  front(): Promise<{ name: string; count: number }>
+  /** Sent by the settings window: converts the quotes and dashes of that document. */
+  convert(how: Conversion): Promise<number | null>
+  /** The document’s answer to that: the number of changes. */
+  converted(n: number): Promise<void>
+  /** Sent by the settings window: a menu item that is meant for that document. */
+  relay(command: Command): Promise<void>
 }
 
 /** Menu items and window events that the page carries out. */
-export type Command = 'save' | 'saveAs' | 'setup' | 'pdf' | 'print' | 'undo' | 'redo' | 'find' | 'close' | 'quit'
+export type Command = 'save' | 'saveAs' | 'setup' | 'pdf' | 'print' | 'undo' | 'redo' | 'find' | 'close' | 'quit' | 'uploads' | Conversion
+export type Conversion = 'smarten' | 'plainen'
 
 /** `window.desktop` in the page. */
 export interface Desktop extends Calls {

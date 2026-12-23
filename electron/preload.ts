@@ -24,6 +24,12 @@ const desktop: Desktop = {
   encoder: call('encoder'),
   upload: call('upload'),
   altText: call('altText'),
+  settings: call('settings'),
+  fit: call('fit'),
+  front: call('front'),
+  convert: call('convert'),
+  converted: call('converted'),
+  relay: call('relay'),
   openDropped: file => ipcRenderer.invoke('openDropped', webUtils.getPathForFile(file)),
   onCommand: f => { ipcRenderer.on('command', (_e, name: Command) => f(name)) },
 }
