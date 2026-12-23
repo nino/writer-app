@@ -4,6 +4,7 @@ import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import type { Calls, Command } from './bridge'
 import { checkB2, upload } from './b2'
+import { look, onScreen, readSession, writeSession, type Remembered } from './session'
 import { forgetKeys, missing, readKeys, status, storeKeys } from './keys'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
@@ -11,14 +12,22 @@ const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
 
 /** Per window: the file it holds, the files it may touch, and whether it may close. */
-interface State { file: string | null; allowed: Set<string>; mayClose: boolean; draft: string; first: boolean }
+interface State extends Remembered { allowed: Set<string>; mayClose: boolean; first: boolean }
 const windows = new Map<BrowserWindow, State>()
+/** The windows to bring back at the next start, the front one last. Those that close because the app quits stay in it. */
+let session: State[] = []
+let sessionTimer: NodeJS.Timeout | undefined
+function remember(now = false) {
+  clearTimeout(sessionTimer)
+  if (now) writeSession(session)
+  else sessionTimer = setTimeout(() => writeSession(session), 500)
+}
 let quitting = false
 let nextId = 1
 
 const real = (p: string) => fs.realpath(p).catch(() => path.resolve(p))
 
-async function openWindow({ file = null, draft = null }: { file?: string | null; draft?: string | null } = {}) {
+async function openWindow({ file = null, draft, bounds, shape, place }: Partial<Remembered> = {}) {
   if (file) {
     file = path.resolve(file)
     const target = await real(file)
@@ -31,7 +40,7 @@ async function openWindow({ file = null, draft = null }: { file?: string | null;
   const near = BrowserWindow.getFocusedWindow()?.getBounds()
   const win = new BrowserWindow({
     width: 980, height: 1040, minWidth: 420, minHeight: 320,
-    ...(near && { x: near.x + 24, y: near.y + 24 }),
+    ...(bounds ? onScreen(bounds) : near && { x: near.x + 24, y: near.y + 24 }),
     title: file ? path.basename(file) : 'Untitled',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#191b1a' : '#cfd2cc',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true },
@@ -39,15 +48,30 @@ async function openWindow({ file = null, draft = null }: { file?: string | null;
   const state: State = {
     file, allowed: new Set(file ? [file] : []), mayClose: false,
     // The first untitled window continues the last draft; later ones start their own.
-    draft: draft ?? (first || file ? 'main' : `${Date.now()}-${nextId++}`), first,
+    draft: draft ?? (first && !file ? 'main' : `${Date.now()}-${nextId++}`), first, place,
   }
   windows.set(win, state)
+  session.push(state)
+  if (shape === 'maximized') win.maximize()
+  else if (shape === 'fullscreen') win.setFullScreen(true)
+  else if (shape === 'minimized') win.minimize()
+  Object.assign(state, look(win), shape && { bounds, shape })
+  remember(true)
+  // While the app quits, windows that go away move the others to the front.
+  const looked = () => { if (!quitting && !win.isDestroyed()) { Object.assign(state, look(win)); remember() } }
+  for (const e of ['resize', 'move', 'maximize', 'unmaximize', 'minimize', 'restore', 'enter-full-screen', 'leave-full-screen']) win.on(e as 'resize', looked)
+  win.on('focus', () => { if (!quitting) { session = [...session.filter(s => s !== state), state]; remember() } })
   if (file) win.setRepresentedFilename(file)
-  win.on('closed', () => windows.delete(win))
+  win.on('closed', () => {
+    windows.delete(win)
+    // Except on macOS, closing the last window quits the app.
+    if (!quitting && (isMac || windows.size)) session = session.filter(s => s !== state)
+    remember(true)
+  })
   win.on('close', e => {
     if (state.mayClose || win.webContents.isCrashed()) return
     e.preventDefault()
-    win.webContents.send('command', 'close')
+    win.webContents.send('command', quitting ? 'quit' : 'close')
   })
   win.webContents.on('will-navigate', e => e.preventDefault())
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -69,13 +93,14 @@ function setFile(win: BrowserWindow, file: string) {
   const s = windows.get(win)!
   s.file = file
   s.allowed.add(file)
+  remember()
   win.setRepresentedFilename(file)
   app.addRecentDocument(file)
 }
 
 /** One handler for every call in the bridge; a missing or mistyped one does not compile. */
 const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) => ReturnType<Calls[K]> } = {
-  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first } },
+  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first, place: s.place } },
   read: async (e, file) => {
     check(e, file)
     const text = await fs.readFile(file, 'utf8')
@@ -99,7 +124,12 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
     const r = await dialog.showOpenDialog(winOf(e), { filters: FILTERS, properties: ['openFile', 'multiSelections'] })
     for (const f of r.filePaths) await openWindow({ file: f })
   },
-  newWindow: async (_e, draft) => { await openWindow({ draft: draft ? String(draft) : null }) },
+  newWindow: async (_e, draft) => {
+    if (!draft) { await openWindow(); return }
+    await restored
+    if (!session.some(s => s.draft === draft)) await openWindow({ draft: String(draft) })
+  },
+  place: async (e, place) => { stateOf(e).place = place; remember() },
   title: async (e, name, edited) => {
     const win = winOf(e)
     win.setTitle(edited && !isMac ? `${name} (edited)` : name)
@@ -113,11 +143,18 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
     return (['save', 'cancel', 'discard'] as const)[r.response]
   },
   close: async e => {
+    e.sender.session.flushStorageData()
     stateOf(e).mayClose = true
     winOf(e).close()
     if (quitting) setImmediate(() => app.quit())
   },
-  stay: async () => { quitting = false },
+  stay: async () => {
+    quitting = false
+    // Windows that had already closed are not coming back.
+    const open = new Set(windows.values())
+    session = session.filter(s => open.has(s))
+    remember()
+  },
   pdf: async (e, name) => {
     const win = winOf(e), s = stateOf(e)
     const folder = s.file ? path.dirname(s.file) : app.getPath('documents')
@@ -197,6 +234,9 @@ const fromArgs = (argv: string[], cwd: string) => argv.slice(app.isPackaged ? 1 
   .filter(a => /\.(md|markdown|txt)$/i.test(a)).map(a => path.resolve(cwd, a))
 const waiting: string[] = []
 let ready = false
+let done = () => {}
+/** Settled once the windows of the last session are open again. */
+const restored = new Promise<void>(r => { done = r })
 
 app.on('open-file', (e, file) => { // macOS: Finder, the Dock and Open Recent
   e.preventDefault()
@@ -218,8 +258,10 @@ else {
     if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '../build/icon.png'))
     ready = true
     const list = [...waiting, ...fromArgs(process.argv, process.cwd())]
-    if (!list.length) openWindow()
+    for (const w of readSession()) await openWindow(w)
+    done()
     for (const file of list) await openWindow({ file })
+    if (!windows.size) await openWindow()
   })
 }
 app.on('activate', () => { if (ready && !windows.size) openWindow() })

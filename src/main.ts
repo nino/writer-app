@@ -23,7 +23,7 @@ import { smartTyping, setSmart, convert } from './smart'
 import { smarten, plainen } from './quotes'
 import { picturePlaces, addPictures, closePictures, errorText, hover, isPicture, uploading } from './pictures/insert'
 import * as files from './files'
-import type { Command, KeyStatus } from '../electron/bridge'
+import type { Command, KeyStatus, Place } from '../electron/bridge'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -146,6 +146,7 @@ const makeState = (text: string) => {
       EditorView.updateListener.of(u => {
         if (u.transactions.length) showStyles()
         if (u.docChanged && !loading) changed()
+        if (u.docChanged || u.selectionSet) reportPlace()
         if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
       }),
     ],
@@ -168,6 +169,50 @@ function setText(text: string) {
   loading = false
   showStyles()
   showCount()
+}
+
+// ---- where the reader is, for the next start
+
+/** While a place is being restored, the one on record is still right. */
+let restoring = false, placeTimer = 0
+function readPlace(): Place {
+  const s = view.scrollDOM, { anchor, head } = view.state.selection.main
+  // The editor gives heights in pixels of the screen.
+  const y = s.getBoundingClientRect().top - view.documentTop, line = view.lineBlockAtHeight(y)
+  return { anchor, head, line: line.from, down: (y - line.top) / view.scaleY, left: s.scrollLeft }
+}
+function reportPlace() {
+  if (!files.desktop || restoring) return
+  clearTimeout(placeTimer)
+  placeTimer = window.setTimeout(() => { if (!restoring) files.desktop!.place(readPlace()) }, 250)
+}
+
+function restorePlace(p: Place) {
+  const s = view.scrollDOM, { length } = view.state.doc
+  // The file may have become shorter in the meantime.
+  const fit = (n: number) => Math.max(0, Math.min(length, n || 0))
+  view.dispatch({ selection: { anchor: fit(p.anchor), head: fit(p.head) } })
+  restoring = true
+  // Text comes into view, gets measured and may move the rest, so look again until it stays.
+  let still = 0, tries = 0
+  const stop = () => {
+    restoring = false
+    for (const e of ['wheel', 'keydown', 'pointerdown']) removeEventListener(e, stop, true)
+    reportPlace()
+  }
+  const hold = () => {
+    if (!restoring) return
+    const off = view.lineBlockAt(fit(p.line)).top + p.down * view.scaleY - (s.getBoundingClientRect().top - view.documentTop)
+    const before = s.scrollTop
+    if (Math.abs(off) > 0.5) s.scrollTop += off / view.scaleY
+    s.scrollLeft = p.left
+    const l = view.state.field(layoutField)
+    still = !l.pending && !l.loose && Math.abs(s.scrollTop - before) <= 1 ? still + 1 : 0
+    if (still < 4 && ++tries < 240) requestAnimationFrame(hold)
+    else stop()
+  }
+  for (const e of ['wheel', 'keydown', 'pointerdown']) addEventListener(e, stop, true)
+  hold()
 }
 
 // ---- saving
@@ -488,20 +533,22 @@ async function exportPDF() {
 }
 
 /** The window is about to close: let it, unless text would be lost. */
-async function closeWindow() {
+async function closeWindow(quit = false) {
   const d = files.desktop!
   if (uploading()) {
     d.stay()
     return notice('A picture is still being uploaded.', [['Wait', () => {}], ['Close anyway', () => finishClosing()]])
   }
-  return finishClosing()
+  return finishClosing(quit)
 }
-async function finishClosing() {
+async function finishClosing(quit = false) {
   const d = files.desktop!
   if (handle) {
     if (dirty) await save()
     await saving
     if (dirty) return d.stay() // a notice says why
+  } else if (quit && files.storeDraft({ name, text: view.state.doc.toString(), dirty, mtime })) {
+    // The next start brings the window back, with its text.
   } else if (dirty && view.state.doc.length) {
     const answer = await d.confirmClose(name)
     if (answer === 'save') await saveCommand()
@@ -509,6 +556,8 @@ async function finishClosing() {
     files.dropDraft()
   } else files.dropDraft()
   clearTimeout(draftTimer)
+  clearTimeout(placeTimer)
+  if (!restoring) await d.place(readPlace())
   closing = true
   return d.close()
 }
@@ -519,7 +568,7 @@ function setUpDesktop() {
   document.body.classList.add('desktop')
   const inField = () => /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName ?? '')
   const commands: Record<Command, () => void> = {
-    save: saveCommand, saveAs, pdf: exportPDF, close: closeWindow,
+    save: saveCommand, saveAs, pdf: exportPDF, close: () => closeWindow(), quit: () => closeWindow(true),
     print: () => $('print').click(),
     setup: () => $('setup').click(),
     find: () => openSearchPanel(view),
@@ -679,6 +728,8 @@ async function start() {
   else if (diskReady && dirty) save()
   if (desktop) {
     view.focus()
+    if (info!.place) restorePlace(info!.place)
+    view.scrollDOM.addEventListener('scroll', reportPlace)
     if (info!.first) for (const id of files.strayDrafts()) desktop.newWindow(id)
     return
   }

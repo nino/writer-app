@@ -33,6 +33,7 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Pictures** dropped on the page or pasted are uploaded to Backblaze B2 (desktop app only), in the sizes and formats of the `/blog-images` page in ninoes. Their HTML goes into the text once the upload is complete; until then a mark shows the place. Alt text can be typed in the window that opens, or written by Claude.
 - **The keys for that** are entered in *Settings*, one `NAME=value` per line: `B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `BUCKET_NAME`, `BUCKET_URL` and, for alt text, `ANTHROPIC_API_KEY`. They are encrypted with the system’s keychain and the page cannot read them back. B2’s master key does not work; make an application key that can write to the bucket.
 - **Settings** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified, indented and set in Times New Roman by default. Justified paragraphs are broken into lines as a whole (Knuth–Plass), so that word spaces are as even as possible; an edit can therefore move earlier line breaks of the same paragraph. Long words in them are hyphenated, for English, German, French or Spanish. Text in scripts such as Arabic, Thai or Chinese is left to the browser’s line breaking. With indents, a paragraph after a heading, list, table or empty line starts flush left. The settings belong to the app and are not written into files.
+- **Quitting and starting again** brings back all windows with their sizes, positions, cursors and scroll positions. Texts that are not in a file yet come back too, so quitting does not ask about them; closing their window does. A window closed before quitting stays closed. The list is in `session.json` in the app’s data folder.
 - Files are saved about a second after you stop typing. If another program changed the file in the meantime, the app asks instead of overwriting it.
 
 ## How it works
@@ -59,6 +60,7 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/print.ts` | Printed pages and PDF, from the same layout |
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
 | `electron/` | Windows, menus, dialogs, file access. `bridge.ts` has the types both sides share |
+| `electron/session.ts` | The open windows, for the next start |
 | `electron/keys.ts`, `b2.ts`, `alttext.ts` | The stored keys, uploads, and alt text from Claude |
 
 An edit costs about the same in a long document as in a short one:

@@ -12,6 +12,7 @@ const desktop: Desktop = {
   saveAs: call('saveAs'),
   open: call('open'),
   newWindow: call('newWindow'),
+  place: call('place'),
   title: call('title'),
   confirmClose: call('confirmClose'),
   close: call('close'),

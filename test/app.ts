@@ -79,13 +79,13 @@ await Promise.all([
     const { app, page } = await launch()
     await toEnd(page); await page.keyboard.type(' xyz')
     await answer(app, 'showMessageBox', { response: 1 })
-    await app.evaluate(({ app }) => app.quit())
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
     await new Promise(r => setTimeout(r, 400))
     eq(app.windows().length, 1, 'cancel keeps the window')
     await answer(app, 'showMessageBox', { response: 0 })
     await answer(app, 'showSaveDialog', { canceled: false, filePath: file })
     const gone = app.waitForEvent('close')
-    await app.evaluate(({ app }) => app.quit()).catch(() => {})
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close()).catch(() => {})
     await gone
     eq(fs.readFileSync(file, 'utf8').endsWith(' xyz\n') || fs.readFileSync(file, 'utf8').endsWith(' xyz'), true)
   }),
@@ -98,6 +98,90 @@ await Promise.all([
     await until(() => { try { process.kill(pid!, 0); return false } catch { return true } }, 'process gone')
     const two = await launch()
     eq((await text(two.page)).includes(' unsaved words'), true)
+  }),
+  test('a restart brings back all windows, their places and unsaved text', async ({ dir, file, launch }) => {
+    const other = path.join(dir, 'other.md'), closed = path.join(dir, 'closed.md')
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `Paragraph ${i} has a few words, ${'and then some more '.repeat(i % 7)}until it ends.`).join('\n\n')
+    fs.writeFileSync(file, words(900).replace('Paragraph 700 ', '<div style="height:300px">tall</div>\n\nParagraph 700 '))
+    fs.writeFileSync(other, words(40))
+    fs.writeFileSync(closed, 'not coming back')
+    const quit = async (app: ElectronApplication) => {
+      const gone = app.waitForEvent('close')
+      await app.evaluate(({ app }) => { app.quit() }).catch(() => {})
+      await gone
+    }
+    type Seen = { text: string; anchor: number; head: number; top: number; y: number; bounds: unknown }
+    const look = async (app: ElectronApplication, page: Page): Promise<Seen> => ({
+      ...await page.evaluate(() => {
+        const v = foolscap.view, r = v.scrollDOM.getBoundingClientRect(), pos = v.posAtCoords({ x: r.left + r.width / 2, y: r.top + 60 }, false)
+        const { anchor, head } = v.state.selection.main
+        return { text: v.state.doc.toString(), anchor, head, top: pos, y: v.coordsAtPos(pos)!.top }
+      }),
+      bounds: await (await app.browserWindow(page)).evaluate((w: Electron.BrowserWindow) => w.getBounds()),
+    })
+    const settled = (page: Page) => page.waitForFunction(() => { const l = foolscap.view.state.field(foolscap.layoutField); return !l.pending && !l.loose })
+    const { app, page } = await launch(file)
+    const open = async (f?: string) => {
+      const next = app.waitForEvent('window')
+      await app.evaluate(({ app, Menu }, f) => { f ? app.emit('open-file', { preventDefault() {} }, f) : Menu.getApplicationMenu()!.items.find(i => i.label === 'File')!.submenu!.items[0].click() }, f)
+      const p = await next
+      await p.waitForFunction(() => window.foolscap)
+      return p
+    }
+    const second = await open(other), third = await open(closed), untitled = await open()
+    await untitled.locator('.cm-content').press('End'); await untitled.keyboard.type('kept without asking')
+    await (await app.browserWindow(third)).evaluate((w: Electron.BrowserWindow) => w.close())
+    await until(() => app.windows().length === 3, 'one window closed')
+    let x = 40
+    for (const p of [page, second, untitled]) { x += 50; await (await app.browserWindow(p)).evaluate((w: Electron.BrowserWindow, x) => w.setBounds({ x, y: x - 30, width: 700 + x, height: 500 + x }), x) }
+    await settled(page)
+    await page.evaluate(() => {
+      const v = foolscap.view, at = v.state.doc.toString().indexOf('Paragraph 300 ')
+      v.dispatch({ selection: { anchor: at, head: at + 9 } })
+      v.scrollDOM.scrollTop = v.scrollDOM.scrollHeight * 0.8
+    })
+    await second.evaluate(() => { foolscap.view.dispatch({ selection: { anchor: 200 } }); foolscap.view.scrollDOM.scrollTop = 333 })
+    await new Promise(r => setTimeout(r, 400))
+    const before = await Promise.all([page, second, untitled].map(p => look(app, p)))
+    await answer(app, 'showMessageBox', { response: 1 }) // asking would keep the app open
+    await quit(app)
+
+    const again = await launch()
+    await until(() => again.app.windows().length === 3, 'three windows')
+    const find = async (whole: string) => { for (const p of again.app.windows()) { await p.waitForFunction(() => window.foolscap); if (await text(p) === whole) return p } throw new Error('no window with ' + whole.slice(-60)) }
+    for (const b of before) {
+      const p = await find(b.text)
+      await settled(p)
+      await new Promise(r => setTimeout(r, 300))
+      const now = await look(again.app, p)
+      ok(Math.abs(now.y - b.y) <= 1, `scrolled to ${now.y}, not ${b.y}`)
+      eq({ ...now, text: '', y: 0 }, { ...b, text: '', y: 0 }, 'restored')
+    }
+    // With the cursor in an HTML block out of sight, whose source opens without scrolling there.
+    const long = await find(before[0].text)
+    await long.evaluate(() => {
+      const v = foolscap.view
+      v.focus()
+      v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('tall') } })
+      setTimeout(() => { v.scrollDOM.scrollTop = v.scrollDOM.scrollHeight * 0.3 }, 100)
+    })
+    await new Promise(r => setTimeout(r, 600))
+    const inBlock = await look(again.app, long)
+    // A file from the command line opens on top of those, and a missing one says so.
+    await quit(again.app)
+    fs.rmSync(other)
+    const last = await launch(closed)
+    await until(() => last.app.windows().length === 4, 'four windows')
+    await new Promise(r => setTimeout(r, 300))
+    for (const p of last.app.windows()) {
+      await p.waitForFunction(() => window.foolscap)
+      if (await text(p) !== inBlock.text) continue
+      await p.bringToFront(); await settled(p); await new Promise(r => setTimeout(r, 400))
+      const now = await look(last.app, p)
+      eq([now.anchor, now.top], [inBlock.anchor, inBlock.top], 'in a block')
+    }
+    const texts = await Promise.all(last.app.windows().map(async p => { await p.waitForFunction(() => window.foolscap); return await text(p) + '|' + await p.locator('#notice').innerText() }))
+    ok(texts.some(t => t.startsWith('not coming back')) && texts.some(t => t.includes('Couldn’t open other.md')), texts.map(t => t.slice(-80)).join('\n'))
   }),
   test('exports a PDF, resolves relative images, refuses other files', async ({ dir, file, launch }) => {
     fs.writeFileSync(path.join(dir, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40"/></svg>')
