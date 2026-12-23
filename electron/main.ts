@@ -4,7 +4,7 @@ import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import type { Calls, Command } from './bridge'
 import { checkB2, upload } from './b2'
-import { look, onScreen, readSession, writeSession, type Remembered } from './session'
+import { keepReachable, look, newBounds, onScreen, readSession, writeSession, type Remembered } from './session'
 import { forgetKeys, missing, readKeys, status, storeKeys } from './keys'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
@@ -36,6 +36,13 @@ const bare = { frame: false, transparent: true, backgroundColor: '#00000000', ha
 /** Whether the window takes up the whole screen, where it has no frame. */
 const filled = (win: BrowserWindow) => win.isMaximized() || win.isFullScreen()
 
+/** Checks a window once it has come to rest: macOS reports every step of a drag, and has no event for its end. */
+const resting = new Map<BrowserWindow, NodeJS.Timeout>()
+function checkReach(win: BrowserWindow) {
+  clearTimeout(resting.get(win))
+  resting.set(win, setTimeout(() => { resting.delete(win); keepReachable(win) }, 400))
+}
+
 async function openWindow({ file = null, draft, bounds, shape, place }: Partial<Remembered> = {}) {
   if (file) {
     file = path.resolve(file)
@@ -48,8 +55,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
   const first = windows.size === 0
   const near = front()?.getBounds()
   const win = new BrowserWindow({
-    width: 980, height: 1040, minWidth: 420, minHeight: 320,
-    ...(bounds ? onScreen(bounds) : near && { x: near.x + 24, y: near.y + 24 }),
+    ...(bounds ? onScreen(bounds) : newBounds(near)), minWidth: 420, minHeight: 320,
     title: file ? path.basename(file) : 'Untitled',
     ...bare, webPreferences,
   })
@@ -70,6 +76,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
   let wasFilled = filled(win)
   const looked = () => {
     if (win.isDestroyed()) return
+    checkReach(win)
     if (filled(win) !== wasFilled) win.webContents.send('command', (wasFilled = !wasFilled) ? 'filled' : 'framed')
     if (!quitting) { Object.assign(state, look(win)); remember() }
   }
@@ -126,7 +133,7 @@ function openSettings(at?: { x: number; y: number }, part?: 'uploads') {
     resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
     webPreferences,
   })
-  win.on('move', () => { if (win.isVisible()) { const { x, y } = win.getBounds(); settingsAt = { x, y } } })
+  win.on('move', () => { checkReach(win); if (win.isVisible()) { const { x, y } = win.getBounds(); settingsAt = { x, y } } })
   win.on('closed', () => {
     settings = null
     if (!quitting) front()?.focus()
@@ -367,6 +374,8 @@ else {
   })
   app.whenReady().then(async () => {
     buildMenu()
+    // A screen that was unplugged or changed its size.
+    for (const e of ['display-removed', 'display-metrics-changed']) screen.on(e as 'display-removed', () => BrowserWindow.getAllWindows().forEach(checkReach))
     // The packaged app has its own icon; in development it would be Electron's.
     if (!app.isPackaged) app.dock?.setIcon(path.join(__dirname, '../build/icon.png'))
     ready = true

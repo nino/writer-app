@@ -216,6 +216,20 @@ await Promise.all([
     await gone
     eq(fs.readFileSync(file, 'utf8'), 'text!', 'saved by the close button')
   }),
+  test('windows open on the screen, and their title bars stay in reach', async ({ launch }) => {
+    const { app, menu } = await launch()
+    const all = () => app.evaluate(({ BrowserWindow, screen }) => ({ a: screen.getPrimaryDisplay().workArea, list: BrowserWindow.getAllWindows().map(w => w.getBounds()) }))
+    for (let i = 0; i < 25; i++) await menu('New')
+    await until(async () => (await all()).list.length === 26, 'windows')
+    const { a, list } = await all()
+    ok(list.every(b => b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height && b.height >= 600), JSON.stringify({ a, list }))
+    // Without a window manager the focus comes late, so some start from the same window.
+    ok(new Set(list.map(b => `${b.x} ${b.y}`)).size > 8, 'in different places')
+    for (const [x, y, wantX, wantY] of [[50, -70, 50, a.y], [50, a.y + a.height + 90, 50, a.y + a.height - 40], [-2000, 80, 100 - 700, 80]]) {
+      await app.evaluate(({ BrowserWindow }, [x, y]) => BrowserWindow.getAllWindows()[0].setBounds({ x, y, width: 700, height: 500 }), [x, y])
+      await until(async () => { const b = (await all()).list[0]; return b.x === wantX && b.y === wantY && b.width === 700 && b.height === 500 }, `back from ${x}, ${y}`)
+    }
+  }),
   test('one settings window serves all documents', async ({ dir, file, launch }) => {
     const other = path.join(dir, 'other.md')
     fs.writeFileSync(file, '"One" -- two')

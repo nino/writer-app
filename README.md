@@ -64,7 +64,7 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/spread.ts` | Pages in rows: the browser draws them as columns, while the editor goes on seeing one long strip |
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
 | `electron/` | Windows, menus, dialogs, file access. `bridge.ts` has the types both sides share |
-| `electron/session.ts` | The open windows, for the next start |
+| `electron/session.ts` | The open windows, for the next start, and keeping them on the screen |
 | `electron/keys.ts`, `b2.ts`, `alttext.ts` | The stored keys, uploads, and alt text from Claude |
 
 An edit costs about the same in a long document as in a short one:

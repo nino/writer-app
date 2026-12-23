@@ -35,12 +35,43 @@ export function look(win: BrowserWindow): Pick<Remembered, 'bounds' | 'shape'> {
   return { bounds: win.getNormalBounds(), shape: win.isFullScreen() ? 'fullscreen' : win.isMaximized() ? 'maximized' : win.isMinimized() ? 'minimized' : undefined }
 }
 
+/** Bounds for a new window: all of it on the screen, a little below and to the right of the one used last.
+ * macOS does not see to this itself for windows without a system title bar, and even lets their top go behind the menu bar. */
+export function newBounds(near?: Rectangle): Rectangle {
+  const { workArea: a } = near ? screen.getDisplayMatching(near) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const width = Math.min(980, a.width), bottom = a.y + a.height
+  if (!near) {
+    const height = Math.min(1040, a.height)
+    return { width, height, x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2) }
+  }
+  let x = near.x + 24, y = Math.max(a.y, near.y + 24)
+  if (x < a.x || x + width > a.x + a.width) x = a.x
+  if (bottom - y < Math.min(600, a.height)) y = a.y
+  return { x, y, width, height: Math.min(1040, bottom - y) }
+}
+
+/** Moves a window back if its title bar has gone where the mouse cannot reach it. */
+export function keepReachable(win: BrowserWindow) {
+  if (win.isDestroyed() || !win.isVisible() || win.isMinimized() || win.isMaximized() || win.isFullScreen()) return
+  const b = win.getBounds()
+  if (reachable(b)) return
+  const { workArea: a } = screen.getDisplayMatching({ ...b, height: BAR })
+  win.setBounds({
+    ...b,
+    x: Math.max(a.x + 100 - b.width, Math.min(b.x, a.x + a.width - 100)),
+    y: Math.max(a.y, Math.min(b.y, a.y + a.height - BAR)),
+  })
+}
+
+/** Height that has to be left for the title bar. */
+const BAR = 40
+/** Partly outside is fine as long as the title bar can be reached. */
+const reachable = (b: Rectangle) => screen.getAllDisplays().some(({ workArea: a }) =>
+  Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x) >= 100 && b.y >= a.y - 1 && b.y <= a.y + a.height - BAR)
+
 /** The same bounds, moved and shrunk if needed so that all of the window is on a screen that is there now. */
 export function onScreen(b: Rectangle): Rectangle {
-  // Partly outside is fine as long as the title bar can be reached.
-  const reachable = screen.getAllDisplays().some(({ workArea: a }) =>
-    Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x) >= 100 && b.y >= a.y - 1 && b.y <= a.y + a.height - 40)
-  if (reachable) return b
+  if (reachable(b)) return b
   const { workArea: a } = screen.getDisplayMatching(b)
   const width = Math.min(b.width, a.width), height = Math.min(b.height, a.height)
   return { width, height, x: Math.max(a.x, Math.min(b.x, a.x + a.width - width)), y: Math.max(a.y, Math.min(b.y, a.y + a.height - height)) }
