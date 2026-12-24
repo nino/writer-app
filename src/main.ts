@@ -24,8 +24,9 @@ import { addIcons, setIcon } from './icons'
 import { smartTyping, setSmart, convert } from './smart'
 import { smarten, plainen } from './quotes'
 import { picturePlaces, addPictures, closePictures, errorText, hover, isPicture, uploading } from './pictures/insert'
+import { outlineOf, jumpTo, setUpOutline, startOutlineWindow } from './outline'
 import * as files from './files'
-import type { Command, Conversion, Place } from '../electron/bridge'
+import type { Command, Conversion, Outline, Place } from '../electron/bridge'
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
 
@@ -161,6 +162,7 @@ const makeState = (text: string) => {
         if (u.docChanged && !loading) changed()
         if (u.docChanged || u.selectionSet) reportPlace()
         if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) showCount()
+        if (u.docChanged || u.selectionSet || u.startState.field(layoutField) !== u.state.field(layoutField)) reportOutline()
         if (u.startState.field(layoutField).breaks.length !== u.state.field(layoutField).breaks.length) spreadPages()
       }),
     ],
@@ -183,6 +185,49 @@ function setText(text: string) {
   loading = false
   showStyles()
   showCount()
+  reportOutline()
+}
+
+// ---- the outline
+
+let showOutline: ((o: Outline) => void) | null = null
+let outlining = false, outlineTimer = 0, lastOutline = ''
+function reportOutline() {
+  if (!outlining || outlineTimer) return
+  outlineTimer = window.setTimeout(() => {
+    outlineTimer = 0
+    if (!outlining) return
+    const o = outlineOf(view.state), all = JSON.stringify(o)
+    if (all !== lastOutline) showOutline!(o)
+    lastOutline = all
+  }, 80)
+}
+/** The outline has been opened or closed. */
+function setOutlining(on: boolean) {
+  outlining = on
+  lastOutline = ''
+  $('outline-button').setAttribute('aria-pressed', String(on))
+  reportOutline()
+}
+
+function setUpOutlining(open: boolean) {
+  const button = $('outline-button'), d = files.desktop
+  button.onpointerdown = button.onmousedown = e => e.preventDefault()
+  if (d) {
+    $('outline').remove()
+    showOutline = d.outline
+    button.onclick = () => d.toggleOutline()
+    d.onJump(pos => jumpTo(view, pos))
+    return setOutlining(open)
+  }
+  const win = $('outline'), { keepIn } = movable(win)
+  showOutline = setUpOutline((pos, stay) => {
+    if (pos !== null) jumpTo(view, pos)
+    if (!stay && !view.state.field(openBox)) view.focus()
+  })
+  const toggle = (show: boolean) => { win.hidden = !show; keepIn(); setOutlining(show) }
+  button.onclick = () => toggle(win.hidden === true)
+  $('close-outline').onclick = () => { toggle(false); view.focus() }
 }
 
 // ---- where the reader is, for the next start
@@ -582,6 +627,7 @@ function setUpDesktop() {
     plainen: () => { view.plugin(sourceBox)?.close(0); d.converted(convertAll('plainen')) },
     uploads: () => {},
     filled: () => setFilled(true), framed: () => setFilled(false),
+    outlined: () => setOutlining(true), unoutlined: () => setOutlining(false),
     find: () => openSearchPanel(view),
     undo: () => { inField() ? document.execCommand('undo') : undo(view) },
     redo: () => { inField() ? document.execCommand('redo') : redo(view) },
@@ -724,6 +770,7 @@ async function start() {
   followSettings()
   setUpZoom()
   setUpControls()
+  setUpOutlining(!!info?.outline)
   if (desktop) {
     setUpDesktop()
     setFilled(info!.filled)
@@ -757,4 +804,5 @@ async function start() {
   }
 }
 if (location.hash === '#settings') startSettingsWindow()
+else if (location.hash === '#outline') startOutlineWindow()
 else start()

@@ -53,12 +53,12 @@ body { cursor: default; -webkit-user-select: none; user-select: none; overscroll
 #name:not(:read-only):is(:hover, :focus) { border-color: var(--sunken); background: var(--field) }
 nav { display: flex; flex-wrap: wrap; gap: 3px }
 button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; padding: 8px 10px; cursor: default }
-:is(#caption, #bar, #status, #panel, #pictures, #notice, .cm-panel) button:not([name=close]) {
+:is(#caption, #bar, #status, #panel, #pictures, #outline, #notice, .cm-panel) button:not([name=close]) {
   display: flex; align-items: center; gap: 6px; background: var(--bar); font-size: 13px; line-height: 18px; --y: 3px; --x: 8px; padding: var(--y) var(--x);
   border: 1px solid; border-color: var(--raised); box-shadow: inset -1px -1px var(--shade);
 }
 /* Pressed: the light comes from the other side and the label moves. */
-:is(#caption, #bar, #status, #panel, #pictures, #notice, .cm-panel) button:not([name=close]):is(:active, [aria-expanded=true], [aria-pressed=true]) {
+:is(#caption, #bar, #status, #panel, #pictures, #outline, #notice, .cm-panel) button:not([name=close]):is(:active, [aria-expanded=true], [aria-pressed=true]) {
   border-color: var(--dark-edge) var(--lit) var(--lit) var(--dark-edge); box-shadow: inset 1px 1px var(--shade); padding: calc(var(--y) + 1px) calc(var(--x) - 1px) calc(var(--y) - 1px) calc(var(--x) + 1px);
 }
 #pictures button:disabled { color: var(--faint) }
@@ -71,26 +71,26 @@ button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; p
 :is(button, input, select, textarea):focus-visible { outline: 1px dotted var(--ink); outline-offset: 1px }
 button:focus-visible { outline-offset: -4px }
 /* Windows and messages on top of the desk. */
-:is(#panel, #pictures):focus { outline: 1px solid #000 }
-:is(#panel, #pictures), #notice, #scaler .cm-panels.cm-panels-top {
+:is(#panel, #pictures, #outline):focus { outline: 1px solid #000 }
+:is(#panel, #pictures, #outline), #notice, #scaler .cm-panels.cm-panels-top {
   background: var(--bar); color: var(--ink); border: 1px solid; border-color: var(--raised); outline: 1px solid #000;
   box-shadow: inset -1px -1px var(--shade), 4px 4px 0 #0004;
 }
-:is(#panel, #pictures) { position: absolute; z-index: 6; max-height: calc(100vh - 8px); display: flex; flex-direction: column; width: min(300px, calc(100vw - 24px)); padding: 3px; font-size: 12px }
-:is(#app, #panel, #pictures) > .title { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 2px 7px; background: var(--title); color: #fff; font-weight: 700; font-size: 13px }
-:is(#app, #panel, #pictures) > .title button { --y: 1px; --x: 1px }
+:is(#panel, #pictures, #outline) { position: absolute; z-index: 6; max-height: calc(100vh - 8px); display: flex; flex-direction: column; width: min(300px, calc(100vw - 24px)); padding: 3px; font-size: 12px }
+:is(#app, #panel, #pictures, #outline) > .title { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 2px 7px; background: var(--title); color: #fff; font-weight: 700; font-size: 13px }
+:is(#app, #panel, #pictures, #outline) > .title button { --y: 1px; --x: 1px }
 /* Grey while the cursor is in the text or elsewhere. */
-:is(#panel, #pictures):not(:focus-within) .title { background: linear-gradient(90deg, #808080, #b5b5b5) }
-:is(#panel, #pictures) .body { overflow: auto; min-height: 0; display: grid; gap: 10px; padding: 10px 8px 8px }
-:is(#panel, #pictures) fieldset { display: grid; gap: 9px; margin: 0; min-width: 0; padding: 6px 10px 10px; border: 1px solid var(--shade); box-shadow: 1px 1px var(--lit), inset 1px 1px var(--lit) }
-:is(#panel, #pictures) legend { background: var(--bar); padding: 0 4px; margin-left: -4px }
-:is(#panel, #pictures) label { display: grid; gap: 3px; align-content: end }
-:is(#panel, #pictures) label.check { display: flex; align-items: center; gap: 7px; justify-self: start }
-:is(#panel, #pictures) .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
+:is(#panel, #pictures, #outline):not(:focus-within) .title { background: linear-gradient(90deg, #808080, #b5b5b5) }
+:is(#panel, #pictures, #outline) .body { overflow: auto; min-height: 0; display: grid; gap: 10px; padding: 10px 8px 8px }
+:is(#panel, #pictures, #outline) fieldset { display: grid; gap: 9px; margin: 0; min-width: 0; padding: 6px 10px 10px; border: 1px solid var(--shade); box-shadow: 1px 1px var(--lit), inset 1px 1px var(--lit) }
+:is(#panel, #pictures, #outline) legend { background: var(--bar); padding: 0 4px; margin-left: -4px }
+:is(#panel, #pictures, #outline) label { display: grid; gap: 3px; align-content: end }
+:is(#panel, #pictures, #outline) label.check { display: flex; align-items: center; gap: 7px; justify-self: start }
+:is(#panel, #pictures, #outline) .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px }
 .buttons { display: flex; flex-wrap: wrap; gap: 6px }
 :is(#done, #pictures-done) { justify-self: end; min-width: 76px; justify-content: center }
 /* Fields look cut into the surface. */
-:is(#panel, #pictures) :is(input, select, textarea), #scaler .cm-panel .cm-textfield {
+:is(#panel, #pictures, #outline) :is(input, select, textarea), #scaler .cm-panel .cm-textfield {
   appearance: none; font: 13px/18px var(--ui); color: var(--ink); background: var(--field); width: 100%; height: 24px; margin: 0; padding: 2px 5px;
   border: 1px solid; border-color: var(--sunken); border-radius: 0; box-shadow: inset 1px 1px var(--dark-edge);
 }
@@ -126,7 +126,7 @@ input[type=checkbox]:checked::before { content: ''; width: 9px; height: 9px; tra
 #panel textarea::placeholder { color: var(--faint) }
 #pictures { right: 28px; bottom: 44px }
 #picture-list { display: grid; gap: 10px }
-:is(#panel, #pictures) output { color: var(--ink); overflow-wrap: anywhere }
+:is(#panel, #pictures, #outline) output { color: var(--ink); overflow-wrap: anywhere }
 [data-state=failed] output { color: light-dark(#a00000, #ff9c8f) !important }
 /* Blocks that fill up one by one. */
 progress { appearance: none; width: 100%; height: 18px; border: 1px solid; border-color: var(--sunken); background: var(--field) }
@@ -134,14 +134,29 @@ progress::-webkit-progress-bar { background: var(--field); padding: 2px }
 progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, light-dark(#000080, #8fa8ff) 0 8px, #0000 0 10px) }
 #notice { position: absolute; z-index: 7; top: 52px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 8px 8px 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
 
-/* The settings as a window of the desktop app. Everything around the form is transparent. */
-.settings, .settings body { background: none }
-.settings #app { position: static }
-.settings #app > :not(#panel) { display: none }
+#outline { right: 28px; top: 60px; width: 240px; height: min(420px, calc(100vh - 120px)) }
+#outline-list {
+  flex: 1; min-height: 0; margin-top: 3px; padding: 2px; overflow: hidden auto; background: var(--field); font-size: 13px; line-height: 18px;
+  border: 1px solid; border-color: var(--sunken); box-shadow: inset 1px 1px var(--dark-edge); outline: none;
+}
+/* Without headings there is only a remark. */
+#outline-list:not(:has(*)) { padding: 6px 8px; color: var(--soft) }
+#outline-list > div { display: flex; gap: 10px; padding: 1px 6px 1px calc(6px + 14px * var(--depth)); border: 1px dotted #0000 }
+#outline-list > div > :first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#outline-list > div > :last-child { color: var(--soft); font-variant-numeric: tabular-nums }
+#outline-list > [aria-selected=true], #outline-list > [aria-selected=true] > :last-child { background: #000080; color: #fff }
+#outline-list:focus-visible > [aria-selected=true] { border-color: #fff }
+
+/* The settings and the outline as windows of the desktop app. Everything around them is transparent. */
+:is(.settings, .palette), :is(.settings, .palette) body { background: none }
+:is(.settings, .palette) #app { position: static }
+.settings #app > :not(#panel), .palette #app > :not(#outline) { display: none }
+.palette #outline { inset: 1px 5px 5px 1px; width: auto; height: auto; max-height: none; padding-bottom: 16px }
+.palette #grip { right: 1px; bottom: 1px }
 .settings #panel { left: 1px; top: 1px; width: 300px; max-height: calc(var(--room) - 10px) }
-#caption, .settings #panel .title { background: var(--title); app-region: drag }
-#caption button, .settings #panel .title button { app-region: no-drag }
-.inactive #caption, .settings.inactive #panel .title { background: linear-gradient(90deg, #808080, #b5b5b5) }
+#caption, .settings #panel .title, .palette #outline .title { background: var(--title); app-region: drag }
+#caption button, .settings #panel .title button, .palette #outline .title button { app-region: no-drag }
+.inactive #caption, .settings.inactive #panel .title, .palette.inactive #outline .title { background: linear-gradient(90deg, #808080, #b5b5b5) }
 
 /* A document window of the desktop app: the same frame, and the shadow in the transparent margin. */
 .desktop, .desktop body { background: none }
@@ -191,24 +206,24 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 }
 /* A classic scrollbar, always 16 px wide on the screen. */
 #scaler > .cm-editor > .cm-scroller { overflow-y: scroll }
-.cm-scroller::-webkit-scrollbar { width: calc(16px / var(--z, 1)); height: calc(16px / var(--z, 1)) }
-.cm-scroller::-webkit-scrollbar-track { background: conic-gradient(var(--bar) 25%, var(--field) 0 50%, var(--bar) 0 75%, var(--field) 0) 0 0 / 2px 2px }
-.cm-scroller::-webkit-scrollbar-corner { background: var(--bar) }
-.cm-scroller::-webkit-scrollbar-thumb, .cm-scroller::-webkit-scrollbar-button:single-button {
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar { width: calc(16px / var(--z, 1)); height: calc(16px / var(--z, 1)) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-track { background: conic-gradient(var(--bar) 25%, var(--field) 0 50%, var(--bar) 0 75%, var(--field) 0) 0 0 / 2px 2px }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-corner { background: var(--bar) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-thumb, :is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button {
   background-color: var(--bar); border: calc(1px / var(--z, 1)) solid; border-color: var(--raised); box-shadow: inset calc(-1px / var(--z, 1)) calc(-1px / var(--z, 1)) var(--shade);
 }
-.cm-scroller::-webkit-scrollbar-thumb { min-height: calc(24px / var(--z, 1)) }
-.cm-scroller::-webkit-scrollbar-button:single-button {
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-thumb { min-height: calc(24px / var(--z, 1)) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button {
   display: block; width: calc(16px / var(--z, 1)); height: calc(16px / var(--z, 1)); background-position: center; background-repeat: no-repeat;
   --long: calc(8px / var(--z, 1)); --short: calc(4px / var(--z, 1));
 }
-.cm-scroller::-webkit-scrollbar-button:single-button:active { border-color: var(--sunken); box-shadow: none }
-.cm-scroller::-webkit-scrollbar-button:single-button:vertical { background-size: var(--long) var(--short) }
-.cm-scroller::-webkit-scrollbar-button:single-button:horizontal { background-size: var(--short) var(--long) }
-.cm-scroller::-webkit-scrollbar-button:single-button:vertical:decrement { background-image: conic-gradient(from 135deg at 50% 0, var(--ink) 90deg, #0000 0) }
-.cm-scroller::-webkit-scrollbar-button:single-button:vertical:increment { background-image: conic-gradient(from -45deg at 50% 100%, var(--ink) 90deg, #0000 0) }
-.cm-scroller::-webkit-scrollbar-button:single-button:horizontal:decrement { background-image: conic-gradient(from 45deg at 0 50%, var(--ink) 90deg, #0000 0) }
-.cm-scroller::-webkit-scrollbar-button:single-button:horizontal:increment { background-image: conic-gradient(from 225deg at 100% 50%, var(--ink) 90deg, #0000 0) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button:active { border-color: var(--sunken); box-shadow: none }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button:vertical { background-size: var(--long) var(--short) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button:horizontal { background-size: var(--short) var(--long) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button:vertical:decrement { background-image: conic-gradient(from 135deg at 50% 0, var(--ink) 90deg, #0000 0) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button:vertical:increment { background-image: conic-gradient(from -45deg at 50% 100%, var(--ink) 90deg, #0000 0) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button:horizontal:decrement { background-image: conic-gradient(from 45deg at 0 50%, var(--ink) 90deg, #0000 0) }
+:is(.cm-scroller, #outline-list)::-webkit-scrollbar-button:single-button:horizontal:increment { background-image: conic-gradient(from 225deg at 100% 50%, var(--ink) 90deg, #0000 0) }
 .gap, .filler { display: block; position: relative; user-select: none; cursor: text; text-align: left }
 .gap { text-indent: 0; z-index: 1; width: var(--page-w) }
 /* Between two sheets: the outline and shadow below the first, and the outline above the second. */

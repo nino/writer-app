@@ -7,9 +7,13 @@ export interface KeyStatus { any: boolean; missing: string[]; bucket: string; al
  * at `line`, scrolled up by `down` pixels of the page. */
 export interface Place { anchor: number; head: number; line: number; down: number; left: number }
 
+export interface Heading { text: string; level: number; pos: number; page: number }
+/** The headings of a document, and which of them the cursor is under, or -1. */
+export interface Outline { items: Heading[]; current: number }
+
 /** Requests from the page, answered by the main process. */
 export interface Calls {
-  start(): Promise<{ file: string | null; draft: string; first: boolean; place?: Place; /** Whether the window fills the screen. */ filled: boolean; mac: boolean }>
+  start(): Promise<{ file: string | null; draft: string; first: boolean; place?: Place; /** Whether the window fills the screen. */ filled: boolean; mac: boolean; /** Whether the outline is open. */ outline: boolean }>
   read(path: string): Promise<{ text: string; mtime: number; base: string }>
   mtime(path: string): Promise<number>
   write(path: string, text: string): Promise<number>
@@ -51,14 +55,25 @@ export interface Calls {
   converted(n: number): Promise<void>
   /** Sent by the settings window: a menu item that is meant for that document. */
   relay(command: Command): Promise<void>
+  /** Opens or closes the outline window. */
+  toggleOutline(): Promise<void>
+  /** Sent by each document while that window is open. */
+  outline(o: Outline): Promise<void>
+  /** Sent by the outline window: what to show at first, and that it does. */
+  watchOutline(): Promise<Outline | null>
+  outlineReady(): Promise<void>
+  /** Sent by the outline window: goes to a place in the document, and gives the document the focus unless it should `stay`. */
+  jump(pos: number | null, stay: boolean): Promise<void>
 }
 
 /** Menu items and window events that the page carries out. */
-export type Command = 'save' | 'saveAs' | 'setup' | 'pdf' | 'print' | 'undo' | 'redo' | 'find' | 'close' | 'quit' | 'uploads' | 'filled' | 'framed' | Conversion
+export type Command = 'save' | 'saveAs' | 'setup' | 'pdf' | 'print' | 'undo' | 'redo' | 'find' | 'close' | 'quit' | 'uploads' | 'filled' | 'framed' | 'outlined' | 'unoutlined' | Conversion
 export type Conversion = 'smarten' | 'plainen'
 
 /** `window.desktop` in the page. */
 export interface Desktop extends Calls {
   openDropped(file: File): Promise<void>
   onCommand(f: (command: Command) => void): void
+  onOutline(f: (o: Outline | null) => void): void
+  onJump(f: (pos: number) => void): void
 }

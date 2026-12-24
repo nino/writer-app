@@ -2,9 +2,10 @@ import { app, BrowserWindow, Menu, dialog, ipcMain, screen, shell, type IpcMainI
 import fs from 'fs/promises'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
-import type { Calls, Command } from './bridge'
+import type { Calls, Command, Outline } from './bridge'
 import { checkB2, upload } from './b2'
 import { keepReachable, look, newBounds, onScreen, readSession, writeSession, type Remembered } from './session'
+import { makePalette } from './palette'
 import { forgetKeys, missing, readKeys, status, storeKeys } from './keys'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
@@ -12,7 +13,7 @@ const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
 
 /** Per window: the file it holds, the files it may touch, and whether it may close. */
-interface State extends Remembered { allowed: Set<string>; mayClose: boolean; first: boolean; name: string }
+interface State extends Remembered { allowed: Set<string>; mayClose: boolean; first: boolean; name: string; outline?: Outline }
 const windows = new Map<BrowserWindow, State>()
 /** The windows to bring back at the next start, the front one last. Those that close because the app quits stay in it. */
 let session: State[] = []
@@ -81,7 +82,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
     if (!quitting) { Object.assign(state, look(win)); remember() }
   }
   for (const e of ['resize', 'move', 'maximize', 'unmaximize', 'minimize', 'restore', 'enter-full-screen', 'leave-full-screen']) win.on(e as 'resize', looked)
-  win.on('focus', () => { if (!quitting) { session = [...session.filter(s => s !== state), state]; remember() } })
+  win.on('focus', () => { if (!quitting) { session = [...session.filter(s => s !== state), state]; remember(); sendOutline() } })
   if (file) win.setRepresentedFilename(file)
   win.on('closed', () => {
     windows.delete(win)
@@ -89,8 +90,10 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
     if (!quitting && (isMac || windows.size)) session = session.filter(s => s !== state)
     remember(true)
     answerConversion(null)
-    // The settings alone do not keep the app running.
-    if (!isMac && !windows.size) settings?.destroy()
+    sendOutline()
+    palette.update()
+    // The settings and the outline alone do not keep the app running.
+    if (!isMac && !windows.size) { settings?.destroy(); palette.destroy() }
   })
   win.on('close', e => {
     if (state.mayClose || win.webContents.isCrashed()) return
@@ -98,6 +101,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
     win.webContents.send('command', quitting ? 'quit' : 'close')
   })
   load(win)
+  palette.update()
   return win
 }
 
@@ -154,6 +158,28 @@ function fitSettings(win: BrowserWindow, width: number, height: number) {
   if (settingsPart) win.webContents.send('command', settingsPart)
 }
 
+// ---- the outline
+
+const palette = makePalette({
+  create: options => {
+    const win = new BrowserWindow({ ...options, ...bare, webPreferences })
+    load(win, 'outline')
+    return win
+  },
+  front,
+  changed: open => {
+    for (const win of windows.keys()) win.webContents.send('command', open ? 'outlined' : 'unoutlined')
+    const item = Menu.getApplicationMenu()?.getMenuItemById('outline')
+    if (item) item.checked = open
+  },
+  moved: checkReach,
+})
+/** The outline of the front document. Until a new one has sent its own, the last one stays. */
+function sendOutline() {
+  const win = front(), outline = win && windows.get(win)!.outline
+  if (!win || outline) palette.send(outline ?? null)
+}
+
 let answerConversion = (_n: number | null) => {}
 
 type Event = IpcMainInvokeEvent
@@ -173,7 +199,7 @@ function setFile(win: BrowserWindow, file: string) {
 
 /** One handler for every call in the bridge; a missing or mistyped one does not compile. */
 const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) => ReturnType<Calls[K]> } = {
-  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first, place: s.place, filled: filled(winOf(e)), mac: isMac } },
+  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first, place: s.place, filled: filled(winOf(e)), mac: isMac, outline: palette.isOpen() } },
   read: async (e, file) => {
     check(e, file)
     const text = await fs.readFile(file, 'utf8')
@@ -224,6 +250,7 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
   },
   stay: async () => {
     quitting = false
+    palette.leave(false)
     // Windows that had already closed are not coming back.
     const open = new Set(windows.values())
     session = session.filter(s => open.has(s))
@@ -279,6 +306,16 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
     if (command !== 'undo' && command !== 'redo') win.show()
     win.webContents.send('command', command)
   },
+  toggleOutline: async () => palette.toggle(),
+  outline: async (e, o) => { stateOf(e).outline = o; if (winOf(e) === front()) sendOutline() },
+  watchOutline: async () => { const win = front(); return win ? windows.get(win)!.outline ?? null : null },
+  outlineReady: async () => palette.ready(),
+  jump: async (_e, pos, stay) => {
+    const win = front()
+    if (!win) return
+    if (!stay) win.show()
+    if (pos !== null) win.webContents.send('jump', pos)
+  },
 }
 for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f as (e: Event, ...args: unknown[]) => unknown)
 ipcMain.handle('openDropped', async (_e, file: string) => { if (/\.(md|markdown|txt)$/i.test(file)) await openWindow({ file }) })
@@ -332,13 +369,13 @@ function buildMenu() {
         item('Find…', 'CmdOrCtrl+F', 'find'),
       ],
     },
-    { label: 'View', submenu: [{ role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
+    { label: 'View', submenu: [{ id: 'outline', label: 'Outline', type: 'checkbox', checked: palette.isOpen(), accelerator: 'CmdOrCtrl+Shift+O', click: () => palette.toggle() }, { type: 'separator' }, { role: 'togglefullscreen' }, ...(app.isPackaged ? [] : [{ role: 'reload' as const }, { role: 'toggleDevTools' as const }])] },
     // The system’s own items for these do nothing in a window without a system title bar.
     isMac ? {
       role: 'window',
       submenu: [
         { label: 'Minimize', accelerator: 'Cmd+M', click: () => { const win = BrowserWindow.getFocusedWindow(); if (win?.isMinimizable()) win.minimize() } },
-        { label: 'Zoom', click: () => { const win = BrowserWindow.getFocusedWindow(); if (win && win !== settings) toggleMaximized(win) } },
+        { label: 'Zoom', click: () => { const win = BrowserWindow.getFocusedWindow(); if (win && windows.has(win)) toggleMaximized(win) } },
         { type: 'separator' }, { role: 'front' },
       ],
     } : { role: 'windowMenu' },
@@ -373,6 +410,7 @@ else {
     else openWindow()
   })
   app.whenReady().then(async () => {
+    palette.recall()
     buildMenu()
     // A screen that was unplugged or changed its size.
     for (const e of ['display-removed', 'display-metrics-changed']) screen.on(e as 'display-removed', () => BrowserWindow.getAllWindows().forEach(checkReach))
@@ -384,8 +422,9 @@ else {
     done()
     for (const file of list) await openWindow({ file })
     if (!windows.size) await openWindow()
+    if (palette.isOpen()) palette.show()
   })
 }
 app.on('activate', () => { if (ready && !windows.size) openWindow() })
-app.on('before-quit', () => { quitting = true })
+app.on('before-quit', () => { quitting = true; palette.leave(true) })
 app.on('window-all-closed', () => { if (!isMac || quitting) app.quit() })

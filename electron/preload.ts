@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { Calls, Command, Desktop } from './bridge'
+import type { Calls, Command, Desktop, Outline } from './bridge'
 
 const call = <K extends keyof Calls>(name: K) =>
   ((...args: unknown[]) => ipcRenderer.invoke(name, ...args)) as unknown as Calls[K]
@@ -34,7 +34,14 @@ const desktop: Desktop = {
   convert: call('convert'),
   converted: call('converted'),
   relay: call('relay'),
+  toggleOutline: call('toggleOutline'),
+  outline: call('outline'),
+  watchOutline: call('watchOutline'),
+  outlineReady: call('outlineReady'),
+  jump: call('jump'),
   openDropped: file => ipcRenderer.invoke('openDropped', webUtils.getPathForFile(file)),
   onCommand: f => { ipcRenderer.on('command', (_e, name: Command) => f(name)) },
+  onOutline: f => { ipcRenderer.on('outline', (_e, o: Outline | null) => f(o)) },
+  onJump: f => { ipcRenderer.on('jump', (_e, pos: number) => f(pos)) },
 }
 contextBridge.exposeInMainWorld('desktop', desktop)

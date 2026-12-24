@@ -224,7 +224,13 @@ await Promise.all([
       await app.evaluate(({ BrowserWindow }, [x, y, width, height]) => BrowserWindow.getAllWindows()[0].setBounds({ x, y, width, height }), from)
       await new Promise(r => setTimeout(r, 200))
       await menu('New')
-      const got = await app.evaluate(({ BrowserWindow }) => { const list = BrowserWindow.getAllWindows(), w = list.find(w => w.id === Math.max(...list.map(w => w.id)))!, { x, y, width, height } = w.getBounds(); w.destroy(); return [x, y, width, height] })
+      const got = await app.evaluate(async ({ BrowserWindow }) => {
+        const list = BrowserWindow.getAllWindows(), w = list.find(w => w.id === Math.max(...list.map(w => w.id)))!, { x, y, width, height } = w.getBounds()
+        // Chromium can crash when a window goes away while it is still loading.
+        for (let i = 0; i < 100 && (!w.isVisible() || w.webContents.isLoading()); i++) await new Promise(r => setTimeout(r, 50))
+        w.destroy()
+        return [x, y, width, height]
+      })
       eq(got, to, 'after ' + from)
       await new Promise(r => setTimeout(r, 200))
     }
@@ -309,6 +315,65 @@ await Promise.all([
     const gone = app.waitForEvent('close')
     for (const p of [page, second]) await (await app.browserWindow(p)).evaluate((w: Electron.BrowserWindow) => { w.close() }).catch(() => {})
     await gone
+  }),
+  test('one outline window follows the document in use', async ({ dir, file, launch }) => {
+    const other = path.join(dir, 'other.md')
+    fs.writeFileSync(file, '# One\n\ntext\n\n## Two\n\nmore')
+    fs.writeFileSync(other, '# Three')
+    const { app, page, menu } = await launch(file)
+    // The window hides while another app is in use, and the other tests are such apps.
+    const alone = (a: typeof app) => a.evaluate(async ({ app }) => {
+      app.removeAllListeners('browser-window-blur')
+      await new Promise(r => setTimeout(r, 300)) // for one that is on its way
+      app.emit('browser-window-focus')
+    })
+    await alone(app)
+    let next = app.waitForEvent('window')
+    await page.locator('#outline-button').click()
+    const outline = await next, win = await app.browserWindow(outline)
+    const rows = () => outline.locator('#outline-list > div > :first-child').allTextContents()
+    const shows = (want: string[], what: string) => until(async () => JSON.stringify(await rows()) === JSON.stringify(want), what)
+    await shows(['One', 'Two'], 'headings')
+    await until(() => win.evaluate((w: Electron.BrowserWindow) => w.isVisible() && w.isAlwaysOnTop()), 'visible')
+    eq(await page.locator('#outline-button').getAttribute('aria-pressed'), 'true')
+    await toEnd(page); await page.keyboard.type('\n\n# New')
+    await shows(['One', 'Two', 'New'], 'typing')
+    await outline.locator('#outline-list > div').nth(1).click()
+    await until(async () => await page.evaluate(() => foolscap.view.state.selection.main.head) === 16, 'jump')
+
+    // Another document, and back.
+    next = app.waitForEvent('window')
+    await app.evaluate(({ app }, f) => { app.emit('open-file', { preventDefault() {} }, f) }, other)
+    const second = await next
+    await second.waitForFunction(() => window.foolscap)
+    await shows(['Three'], 'the new document')
+    eq(await second.locator('#outline-button').getAttribute('aria-pressed'), 'true')
+    await (await app.browserWindow(page)).evaluate((w: Electron.BrowserWindow) => { w.focus(); w.emit('focus') })
+    await shows(['One', 'Two', 'New'], 'the first again')
+
+    // Closed and opened from the menu, it is where it was.
+    await win.evaluate((w: Electron.BrowserWindow) => w.setBounds({ x: 333, y: 44, width: 260, height: 300 }))
+    await new Promise(r => setTimeout(r, 300))
+    await outline.locator('#close-outline').click().catch(() => {})
+    await until(async () => await second.locator('#outline-button').getAttribute('aria-pressed') === 'false', 'closed')
+    next = app.waitForEvent('window')
+    await menu('Outline')
+    const again = await app.browserWindow(await next)
+    const bounds = (w: Electron.BrowserWindow) => w.getBounds()
+    eq(await again.evaluate(bounds), { x: 333, y: 44, width: 260, height: 300 })
+    // The next start brings it back.
+    await until(() => again.evaluate((w: Electron.BrowserWindow) => w.isVisible()), 'shown')
+    const gone = app.waitForEvent('close')
+    await app.evaluate(({ app }) => { app.quit() }).catch(() => {})
+    await gone
+    const { app: last } = await launch()
+    await until(() => last.windows().length === 3, 'three windows')
+    const back = last.windows().find(p => p.url().endsWith('#outline'))!
+    eq(await (await last.browserWindow(back)).evaluate(bounds), { x: 333, y: 44, width: 260, height: 300 })
+    // On its own it does not keep the app running.
+    const end = last.waitForEvent('close')
+    for (const p of last.windows()) if (p !== back) await (await last.browserWindow(p)).evaluate((w: Electron.BrowserWindow) => { w.close() }).catch(() => {})
+    await end
   }),
   test('exports a PDF, resolves relative images, refuses other files', async ({ dir, file, launch }) => {
     fs.writeFileSync(path.join(dir, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40"/></svg>')

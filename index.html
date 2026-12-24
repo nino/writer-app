@@ -34,6 +34,8 @@
       <button id="quote" type="button" aria-label="Quotation" title="Quotation" aria-pressed="false"></button>
       <button id="codeblock" type="button" aria-label="Code block" title="Code block" aria-pressed="false"></button>
       <button id="footnote" type="button" aria-label="Footnote" title="Footnote" aria-pressed="false"></button>
+      <i class="divider"></i>
+      <button id="outline-button" type="button" aria-label="Outline" title="Outline" aria-pressed="false"></button>
     </nav>
     <div class="doc">
       <input id="name" aria-label="File name" spellcheck="false" autocomplete="off">
@@ -92,6 +94,10 @@
   <div id="pictures" class="window" hidden role="dialog" aria-label="Pictures" tabindex="-1">
     <div class="title"><span>Pictures</span><button id="close-pictures" type="button" aria-label="Close"></button></div>
     <div class="body"><div id="picture-list"></div><button id="pictures-done" type="button">Close</button></div>
+  </div>
+  <div id="outline" class="window" hidden role="dialog" aria-label="Outline">
+    <div class="title"><span>Outline</span><button id="close-outline" type="button" aria-label="Close"></button></div>
+    <div id="outline-list" role="listbox" aria-label="Headings" tabindex="0"></div>
   </div>
   <main id="desk"><div id="scaler"></div></main>
   <footer id="status">

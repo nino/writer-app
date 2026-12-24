@@ -228,6 +228,37 @@ test('pages have an outline and a sharp shadow, and the toolbar covers what is b
   ok(!/rgba|\//.test(s.bar) && s.below, JSON.stringify(s))
 })
 
+test('the outline follows the text and leads to it', '---\ntitle: No heading\n---\n\n# One *two* [three](http://x.y) `four`[^n] ##\n\ntext\n\n<h2 id="x">In <b>HTML</b> &amp; more</h2>\n\nTwo lines\nof it\n---\n\n```\n# not this\n```\n\n' + LONG + '\n\n### Last\n\nend\n\n[^n]: A note.', async h => {
+  const rows = () => h.page.evaluate(() => [...document.querySelectorAll('#outline-list > div')].map(r => [...r.children].map(c => c.textContent)))
+  const marked = () => h.page.locator('#outline-list [aria-selected=true] > :first-child').allInnerTexts()
+  const wait = () => h.page.waitForTimeout(150)
+  await h.put(await h.at('text')); await h.page.locator('#outline-button').click(); await wait()
+  await h.page.evaluate(() => foolscap.settle()); await wait()
+  const all = await rows()
+  eq(all.slice(0, 5).map(r => r[0]), ['One two three four', 'In HTML & more', 'Two lines of it', 'Heading 0', 'Heading 9'])
+  eq([all.length, all[0][1], all.at(-1)![0]], [11, '1', 'Last'])
+  eq(await marked(), ['One two three four'])
+  ok(await h.page.evaluate(() => foolscap.view.hasFocus), 'the cursor stays in the text')
+  // The page numbers are those of the text.
+  const page = await h.page.evaluate(() => { const l = foolscap.view.state.field(foolscap.layoutField), p = foolscap.view.state.doc.toString().indexOf('Heading 45'); return String(l.breakPos.filter(b => b <= p).length + 1) })
+  eq(all.find(r => r[0] === 'Heading 45')![1], page)
+  // Going there.
+  await h.page.getByRole('option', { name: 'Heading 45' }).click(); await wait()
+  eq(await h.head(), await h.at('Heading 45'))
+  const top = await h.page.evaluate(() => { const v = foolscap.view; return v.coordsAtPos(v.state.selection.main.head)!.top - v.scrollDOM.getBoundingClientRect().top })
+  ok(top > 0 && top < 80, 'near the top: ' + top)
+  await h.page.keyboard.type('New '); await wait()
+  eq(await marked(), ['New Heading 45'])
+  await h.page.locator('#outline-list').focus()
+  await h.page.keyboard.press('ArrowDown'); await h.page.keyboard.press('ArrowDown'); await wait()
+  eq([await marked(), await h.head()], [['Last'], await h.at('Last')])
+  await h.page.keyboard.press('Home'); await h.page.keyboard.press('Enter'); await h.page.keyboard.type('Q')
+  ok((await h.text()).includes('# QOne'), 'typing goes on in the text')
+  await h.put(0); await wait(); eq(await marked(), [])
+  await h.page.locator('#close-outline').click()
+  eq(await h.page.locator('#outline-button').getAttribute('aria-pressed'), 'false')
+})
+
 test('up and down keep their column past shorter lines', 'one two three four five six\n\nab\n\n' + S.repeat(4) + '\n\none two three four five six', async h => {
   const k = h.page.keyboard, x = () => h.page.evaluate(() => { const v = foolscap.view; return v.coordsAtPos(v.state.selection.main.head)!.left })
   await h.put(19)
