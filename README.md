@@ -9,9 +9,12 @@ pnpm install
 pnpm app      # build and start the desktop app
 pnpm pack     # package it into release/, without an installer
 pnpm dist     # the same, with an installer
+pnpm install-app  # on a Mac: do all of this and install the app
 ```
 
 `pnpm dev` serves the same editor in a browser. For live reloading in the desktop shell, run `pnpm bundle` once and start it with `FOOLSCAP_DEV=http://localhost:5173 pnpm electron .` next to the dev server.
+
+To update the app on a Mac, quit it and run `git pull && pnpm install-app`. This replaces the installed version, in `/Applications` for administrators and in `~/Applications` for other users.
 
 The packaged app registers for `.md`, `.markdown` and `.txt` files. On macOS you can drop them on its Dock icon. `pnpm app` runs inside Electron’s own app, whose Dock icon does not accept them. Builds are not signed.
 
