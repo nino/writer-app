@@ -135,7 +135,7 @@ export const reveal = ViewPlugin.fromClass(class {
   constructor(readonly view: EditorView) {
     this.deco = buildFor(view.state, view.visibleRanges, view.hasFocus)
     // Revealing characters under a pressed pointer would turn a click into a small selection.
-    const down = (e: PointerEvent) => { this.pointer = e.button === 0 }
+    const down = (e: PointerEvent) => { this.pointer = e.button === 0 && !asksForMenu(e) }
     const up = () => {
       if (!this.pointer) return
       this.pointer = false
@@ -175,8 +175,17 @@ export function editNote(view: EditorView, number: number) {
   if (note) view.dispatch({ selection: { anchor: place(l, note.i).to }, annotations: intoNote.of(true) })
 }
 
+/** A right click, or on a Mac also one with Ctrl. */
+const asksForMenu = (e: MouseEvent) => e.button === 2 || (e.button === 0 && e.ctrlKey && /Mac/.test(navigator.platform))
+
 export const clicks = EditorView.domEventHandlers({
   mousedown(e, view) {
+    if (asksForMenu(e)) {
+      // With Ctrl, the editor would take it for a click that ends the selection.
+      if (e.button) return false
+      view.focus()
+      return true
+    }
     const t = e.target as HTMLElement
     if (t.closest('.task')) {
       const { u, from } = unitAt(view.state, view.posAtDOM(t.closest('.task')!))

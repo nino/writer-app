@@ -6,6 +6,7 @@ import type { Calls, Command, Outline } from './bridge'
 import { checkB2, upload } from './b2'
 import { keepReachable, look, newBounds, onScreen, readSession, writeSession, type Remembered } from './session'
 import { makePalette } from './palette'
+import { addContextMenu } from './contextmenu'
 import { forgetKeys, missing, readKeys, status, storeKeys } from './keys'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
@@ -106,6 +107,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
 }
 
 function load(win: BrowserWindow, hash = '') {
+  addContextMenu(win)
   win.webContents.on('will-navigate', e => e.preventDefault())
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^(https?|mailto):/i.test(url)) shell.openExternal(url)

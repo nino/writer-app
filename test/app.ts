@@ -27,7 +27,11 @@ async function test(name: string, fn: (t: Tools) => Promise<void>) {
   const launch: Tools['launch'] = async (...args) => {
     const app = await _electron.launch({ executablePath, args: ['.', '--no-sandbox', ...args], env: { ...process.env as Record<string, string>, FOOLSCAP_PROFILE: path.join(dir, 'profile') } })
     apps.push(app)
-    const page = await app.firstWindow()
+    // The outline can come back before the documents do.
+    const document = () => app.windows().find(p => p.url().endsWith('index.html'))
+    await app.firstWindow()
+    await until(() => !!document(), 'a document')
+    const page = document()!
     await page.waitForFunction(() => window.foolscap)
     return { app, page, menu: label => app.evaluate(({ Menu, BrowserWindow }, l) => {
       const find = (items: MenuItem[]): MenuItem | undefined => { for (const i of items) { if (i.label === l) return i; const s = i.submenu && find(i.submenu.items); if (s) return s } }
@@ -371,9 +375,43 @@ await Promise.all([
     const back = last.windows().find(p => p.url().endsWith('#outline'))!
     eq(await (await last.browserWindow(back)).evaluate(bounds), { x: 333, y: 44, width: 260, height: 300 })
     // On its own it does not keep the app running.
+    // A page can only answer the request to close once it has started.
+    for (const p of last.windows()) if (p !== back) await p.waitForFunction(() => window.foolscap)
     const end = last.waitForEvent('close')
     for (const p of last.windows()) if (p !== back) await (await last.browserWindow(p)).evaluate((w: Electron.BrowserWindow) => { w.close() }).catch(() => {})
     await end
+  }),
+  test('a right click offers copying and corrections', async ({ file, launch }) => {
+    fs.writeFileSync(file, 'one mistaek two')
+    const { app, page } = await launch(file)
+    // Keeps the menu instead of showing it, as nothing could close it.
+    await app.evaluate(({ Menu }) => { Menu.prototype.popup = function (this: Electron.Menu) { Object.assign(globalThis, { shown: this }) } })
+    const items = () => app.evaluate(() => (globalThis as unknown as { shown?: Electron.Menu }).shown?.items.filter(i => i.type !== 'separator' && i.enabled).map(i => i.role ?? i.label) ?? [])
+    const pick = (what: string) => app.evaluate(({ BrowserWindow }, what) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      ;(globalThis as unknown as { shown: Electron.Menu }).shown.items.find(i => i.role === what || i.label === what)!.click({}, win, win.webContents)
+    }, what)
+    const at = await page.evaluate(() => {
+      const v = foolscap.view
+      v.focus(); v.dispatch({ selection: { anchor: 4, head: 11 } })
+      const c = v.coordsAtPos(7)!
+      return { x: c.left, y: (c.top + c.bottom) / 2 }
+    })
+    await page.mouse.click(at.x, at.y, { button: 'right' })
+    await until(async () => (await items()).includes('copy'), 'menu')
+    eq(await page.evaluate(() => { const { from, to } = foolscap.view.state.selection.main; return [from, to] }), [4, 11], 'selection')
+    await pick('copy')
+    await until(async () => await app.evaluate(({ clipboard }) => clipboard.readText()) === 'mistaek', 'copied')
+    // There is no dictionary here, so the misspelling is made up.
+    const calls = await app.evaluate(({ BrowserWindow }) => {
+      const page = BrowserWindow.getAllWindows()[0].webContents, calls: string[] = []
+      page.replaceMisspelling = async s => { calls.push('replace ' + s) }
+      page.session.addWordToSpellCheckerDictionary = s => { calls.push('learn ' + s); return true }
+      page.emit('context-menu', {}, { isEditable: true, misspelledWord: 'mistaek', dictionarySuggestions: ['mistake'], selectionText: 'mistaek', editFlags: { canCopy: true } })
+      for (const i of (globalThis as unknown as { shown: Electron.Menu }).shown.items) if (/^(mistake|Learn Spelling|Add to Dictionary)$/.test(i.label)) i.click()
+      return calls
+    })
+    eq(calls, ['replace mistake', 'learn mistaek'])
   }),
   test('exports a PDF, resolves relative images, refuses other files', async ({ dir, file, launch }) => {
     fs.writeFileSync(path.join(dir, 'pic.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40"/></svg>')

@@ -228,6 +228,25 @@ test('pages have an outline and a sharp shadow, and the toolbar covers what is b
   ok(!/rgba|\//.test(s.bar) && s.below, JSON.stringify(s))
 })
 
+test('a right click changes nothing, and Ctrl-click on a Mac is one', 'some words\n\n- [ ] task\n\n[link](https://files.example/)', async h => {
+  await h.page.locator('.task').first().click({ button: 'right' })
+  ok((await h.text()).includes('[ ]'), 'the task is still open')
+  const press = (sel: string | null, mac: boolean) => h.page.evaluate(([sel, mac]) => {
+    Object.defineProperty(navigator, 'platform', { value: mac ? 'MacIntel' : 'Linux', configurable: true })
+    const opened: unknown[] = [], v = foolscap.view
+    window.open = u => { opened.push(u); return null }
+    v.dispatch({ selection: { anchor: 0, head: 4 } })
+    const c = v.coordsAtPos(7)!, at = sel ? {} : { clientX: c.left, clientY: (c.top + c.bottom) / 2 }
+    ;(sel ? document.querySelector(sel as string)! : v.contentDOM.querySelector('.u-p')!).dispatchEvent(new MouseEvent('mousedown', { button: 0, ctrlKey: true, bubbles: true, cancelable: true, ...at }))
+    dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }))
+    return [opened.length, v.state.selection.main.to]
+  }, [sel, mac] as const)
+  eq(await press(null, true), [0, 4], 'the selection stays')
+  eq(await press('[data-href]', true), [0, 4], 'the link stays closed')
+  eq((await press('[data-href]', false))[0], 1, 'elsewhere it opens')
+})
+
 test('the outline follows the text and leads to it', '---\ntitle: No heading\n---\n\n# One *two* [three](http://x.y) `four`[^n] ##\n\ntext\n\n<h2 id="x">In <b>HTML</b> &amp; more</h2>\n\nTwo lines\nof it\n---\n\n```\n# not this\n```\n\n' + LONG + '\n\n### Last\n\nend\n\n[^n]: A note.', async h => {
   const rows = () => h.page.evaluate(() => [...document.querySelectorAll('#outline-list > div')].map(r => [...r.children].map(c => c.textContent)))
   const marked = () => h.page.locator('#outline-list [aria-selected=true] > :first-child').allInnerTexts()

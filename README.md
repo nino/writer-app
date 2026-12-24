@@ -32,6 +32,7 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
 - **The toolbar** has headings, bold, italic, strikethrough, code, quotations and code blocks. The shortcuts are in the buttons’ tooltips. Without a selection, inline styles apply to the word at the cursor, or to what is typed next.
+- **A right click** has cut, copy and paste, and for a misspelled word the suggestions and *Learn Spelling* (on other systems *Add to Dictionary*).
 - **The outline** lists the headings, including those in HTML blocks, with their pages, and marks the one the cursor is under. A click goes there; the arrow keys go through them. The toolbar button opens and closes it (⇧⌘O or Ctrl-Shift-O in the desktop app). It is one window for all documents, shows the one used last, and hides while another app is in use.
 - **The status bar** has the current page, the number of pages, the word count and the zoom. *Fit* makes the page as wide as the window, up to 100%.
 - **Quotes and dashes** become typographic while you type: `"` and `'` turn into “ ” ‘ ’, `--` into – and `---` into —. Undo gives back what was typed. *Settings* can turn this off, and has buttons that convert the whole document in either direction. Code, link addresses, HTML tags and front matter are left alone.
@@ -70,6 +71,7 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
 | `electron/` | Windows, menus, dialogs, file access. `bridge.ts` has the types both sides share |
 | `electron/session.ts` | The open windows, for the next start, and keeping them on the screen |
+| `electron/contextmenu.ts` | What a right click shows |
 | `electron/palette.ts` | When and where the outline window shows |
 | `electron/keys.ts`, `b2.ts`, `alttext.ts` | The stored keys, uploads, and alt text from Claude |
 
