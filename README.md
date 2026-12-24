@@ -7,7 +7,7 @@ A desktop app for writing markdown on real pages. You see A4 sheets (or another 
 ```bash
 pnpm install
 pnpm app      # build and start the desktop app
-pnpm pack     # package it into release/, without an installer
+pnpm package  # package it into release/, without an installer
 pnpm dist     # the same, with an installer
 pnpm install-app  # on a Mac: do all of this and install the app
 ```

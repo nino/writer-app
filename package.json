@@ -14,7 +14,7 @@
     "bundle": "vite build && vite build -c vite.electron.config.ts && vite build -c vite.encoder.config.ts",
     "preview": "vite preview",
     "app": "pnpm bundle && electron .",
-    "pack": "pnpm build && electron-builder --config electron-builder.config.ts --dir",
+    "package": "pnpm build && electron-builder --config electron-builder.config.ts --dir",
     "dist": "pnpm build && electron-builder --config electron-builder.config.ts",
     "install-app": "node build/install.ts",
     "icon": "node build/icon.ts",
