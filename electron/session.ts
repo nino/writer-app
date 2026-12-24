@@ -35,19 +35,20 @@ export function look(win: BrowserWindow): Pick<Remembered, 'bounds' | 'shape'> {
   return { bounds: win.getNormalBounds(), shape: win.isFullScreen() ? 'fullscreen' : win.isMaximized() ? 'maximized' : win.isMinimized() ? 'minimized' : undefined }
 }
 
-/** Bounds for a new window: all of it on the screen, a little below and to the right of the one used last.
+/** Bounds for a new window: all of it on the screen, as large as the one used last, and a little below and to the right of it.
  * macOS does not see to this itself for windows without a system title bar, and even lets their top go behind the menu bar. */
 export function newBounds(near?: Rectangle): Rectangle {
   const { workArea: a } = near ? screen.getDisplayMatching(near) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const width = Math.min(980, a.width), bottom = a.y + a.height
+  const width = Math.min(near?.width ?? 980, a.width), height = Math.min(near?.height ?? 1040, a.height)
   if (!near) {
-    const height = Math.min(1040, a.height)
     return { width, height, x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2) }
   }
-  let x = near.x + 24, y = Math.max(a.y, near.y + 24)
-  if (x < a.x || x + width > a.x + a.width) x = a.x
-  if (bottom - y < Math.min(600, a.height)) y = a.y
-  return { x, y, width, height: Math.min(1040, bottom - y) }
+  // At the right edge the windows go on straight down. At the bottom they first get a little lower, then start again at the top.
+  const x = Math.max(a.x, Math.min(near.x + 24, a.x + a.width - width))
+  let y = Math.max(a.y, near.y + 24)
+  const room = a.y + a.height - y
+  if (room < Math.min(600, height)) y = a.y
+  return { x, y, width, height: y === a.y ? height : Math.min(height, room) }
 }
 
 /** Moves a window back if its title bar has gone where the mouse cannot reach it. */

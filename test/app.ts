@@ -219,6 +219,21 @@ await Promise.all([
   test('windows open on the screen, and their title bars stay in reach', async ({ launch }) => {
     const { app, menu } = await launch()
     const all = () => app.evaluate(({ BrowserWindow, screen }) => ({ a: screen.getPrimaryDisplay().workArea, list: BrowserWindow.getAllWindows().map(w => w.getBounds()) }))
+    // A new window is as large as the last one, and next to it even where that leaves no room to the right.
+    const cascade = async (from: number[], to: number[]) => {
+      await app.evaluate(({ BrowserWindow }, [x, y, width, height]) => BrowserWindow.getAllWindows()[0].setBounds({ x, y, width, height }), from)
+      await new Promise(r => setTimeout(r, 200))
+      await menu('New')
+      const got = await app.evaluate(({ BrowserWindow }) => { const list = BrowserWindow.getAllWindows(), w = list.find(w => w.id === Math.max(...list.map(w => w.id)))!, { x, y, width, height } = w.getBounds(); w.destroy(); return [x, y, width, height] })
+      eq(got, to, 'after ' + from)
+      await new Promise(r => setTimeout(r, 200))
+    }
+    const { a: s } = await all(), right = s.x + s.width, bottom = s.y + s.height
+    await cascade([200, 100, 700, 500], [224, 124, 700, 500])
+    await cascade([right - 710, 100, 700, 500], [right - 700, 124, 700, 500])
+    await cascade([200, bottom - 710, 700, 700], [224, bottom - 686, 700, 686])
+    await cascade([200, bottom - 510, 700, 500], [224, s.y, 700, 500])
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 100, y: 60, width: 900, height: 900 }))
     for (let i = 0; i < 25; i++) await menu('New')
     await until(async () => (await all()).list.length === 26, 'windows')
     const { a, list } = await all()

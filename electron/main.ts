@@ -53,7 +53,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
     app.addRecentDocument(file)
   }
   const first = windows.size === 0
-  const near = front()?.getBounds()
+  const near = front()?.getNormalBounds()
   const win = new BrowserWindow({
     ...(bounds ? onScreen(bounds) : newBounds(near)), minWidth: 420, minHeight: 320,
     title: file ? path.basename(file) : 'Untitled',
