@@ -1,6 +1,7 @@
 // Screenshots of the main states, into test/shots. Needs `pnpm dev --port 5199`.
-import { chromium, type BrowserContextOptions, type PageScreenshotOptions } from 'playwright'
-const b = await chromium.launch()
+import type { BrowserContextOptions, PageScreenshotOptions } from 'playwright'
+import { launch } from './browser.ts'
+const b = await launch()
 const shot = async (name: string, opts: BrowserContextOptions, find?: string, clip?: PageScreenshotOptions['clip']) => {
   const p = await b.newPage({ viewport: { width: 1100, height: 800 }, ...opts })
   await p.goto('http://localhost:5199/'); await p.waitForFunction(() => window.foolscap)

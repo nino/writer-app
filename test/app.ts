@@ -666,7 +666,8 @@ await Promise.all([
     eq(await field.inputValue(), '')
     ok(!JSON.stringify(await page.evaluate(() => [desktop!.keys(), { ...localStorage }])).includes('secret'), 'the page cannot see the key')
     ok(!fs.readFileSync(path.join(dir, 'profile', 'keys')).includes('secret'), 'the key is not on disk as text')
-    await settings.locator('#done').click()
+    // The window can be gone before the click counts as finished.
+    await Promise.all([settings.waitForEvent('close'), settings.locator('#done').click().catch(() => {})])
 
     await drop()
     await page.locator('.picture-places .waiting').waitFor({ state: 'attached' })

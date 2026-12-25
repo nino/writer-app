@@ -4,9 +4,10 @@
 import { rmSync, writeFileSync } from 'fs'
 import { availableParallelism, tmpdir } from 'os'
 import path from 'path'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import { build } from 'vite'
 import { documents, pasted } from './documents.ts'
+import { launch } from './browser.ts'
 
 /** The longest an operation may take, in ms. 16 is one frame, and 100 still feels immediate. */
 const LIMITS: Record<string, number> = {
@@ -148,7 +149,7 @@ async function measure(paste: string): Promise<Times> {
 }
 
 async function open(doc: string, rows: boolean): Promise<{ page: Page; ms: number }> {
-  const context = await (await chromium.launch()).newContext({ viewport: { width: rows ? 1800 : 1200, height: 1000 } })
+  const context = await (await launch()).newContext({ viewport: { width: rows ? 1800 : 1200, height: 1000 } })
   const page = await context.newPage()
   await page.route(/^https?:/, r => r.abort())
   page.on('pageerror', e => { console.log('page error: ' + e.message); process.exitCode = 1 })

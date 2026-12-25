@@ -1,13 +1,14 @@
 // Drives the app in Chromium. Usage: pnpm e2e  (starts its own dev server)
 import { availableParallelism } from 'os'
-import { chromium, type BrowserContextOptions, type Page } from 'playwright'
+import type { BrowserContextOptions, Page } from 'playwright'
 import { createServer } from 'vite'
 import type { Settings } from '../src/settings'
 import { documents, responsive } from './documents.ts'
+import { launch } from './browser.ts'
 
 const server = await createServer({ server: { port: 5198 }, logLevel: 'error' })
 await server.listen()
-const browser = await chromium.launch()
+const browser = await launch()
 let failed = 0
 const only = process.argv[2]
 
@@ -478,7 +479,8 @@ test('pages side by side: selecting, typing and boxes', ROWS, async h => {
   ok(b[0] > 900 && b[1] < 300, 'on the right')
   await h.page.mouse.move(...a); await h.page.mouse.down(); await h.page.mouse.move(...b, { steps: 4 }); await h.page.mouse.up()
   eq(await h.page.evaluate(() => { const { anchor, head } = foolscap.view.state.selection.main; return [anchor, head] }), [from, to])
-  await h.page.mouse.click(...b); await k.type('xyz')
+  // Control characters may show at the end of the selection by now, and have moved the text there.
+  await h.page.mouse.click(...await xy(to)); await k.type('xyz')
   eq((await h.text()).slice(to, to + 3), 'xyz')
   // A box opens over its place on the second or a later page.
   await h.put(await h.at('P30')); await h.tick()

@@ -105,7 +105,7 @@ pnpm test:all # all of these
 
 `pnpm perf` prints a table and fails if an operation exceeds its limit in `test/perf.ts`. Typing has to fit in one 60 Hz frame (16 ms). `pnpm perf novel` measures one document only, and `PERF_SLACK=2` doubles the limits for a slow machine. Close other programs first.
 
-The last three run TypeScript directly, which needs Node 22.18 or later. The editor tests use Playwright’s Chromium: `pnpm playwright install chromium`.
+The last three run TypeScript directly, which needs Node 22.18 or later. The editor tests use Playwright’s Chromium: `pnpm playwright install chromium`, also after each update of Playwright.
 
 ## Known limits
 

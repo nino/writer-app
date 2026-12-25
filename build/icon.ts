@@ -3,7 +3,7 @@
 // Usage: pnpm icon
 import { readFileSync, writeFileSync } from 'fs'
 import path from 'path'
-import { chromium } from 'playwright'
+import { launch } from '../test/browser.ts'
 
 const dir = import.meta.dirname
 interface Icon { 'fill-specializations': { value: { 'linear-gradient': string[] } }[]; groups: { layers: { 'image-name': string }[]; shadow: { kind: string } }[] }
@@ -49,7 +49,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   </g>
 </svg>`
 
-const browser = await chromium.launch()
+const browser = await launch()
 const png = async (size: number) => {
   const page = await browser.newPage({ viewport: { width: size, height: size } })
   await page.setContent(`<style>body{margin:0}svg{display:block;width:100vw;height:100vh}</style>${svg}`)

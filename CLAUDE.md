@@ -13,7 +13,7 @@ The README, imported above, describes what the app does and has a map of the fil
 
 ## Setup and tests
 
-`pnpm install` is all the setup there is. In a cloud container, Playwright’s Chromium is already there (do not run `playwright install`), and the first desktop launch downloads Electron.
+`pnpm install` is all the setup there is. In a cloud container, Playwright’s Chromium is already there (do not run `playwright install`; `test/browser.ts` uses it even if Playwright expects a newer one), and the first desktop launch downloads Electron.
 
 | Command | Time | Notes |
 |:--|:--|:--|
