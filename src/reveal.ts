@@ -5,9 +5,12 @@
  * characters push the end of that one line to the right and move nothing else.
  * Justified text is pinned too, with the word spacing it has without control
  * characters, so that revealing one does not shift the words before it. */
-import { StateEffect, type EditorState, type Range } from '@codemirror/state'
+import { StateEffect, type EditorSelection, type EditorState, type Range } from '@codemirror/state'
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view'
-import { layoutField, unitIndexAt, getMetrics, unitAt, place, intoNote } from './layout'
+import { layoutField, unitIndexAt, getMetrics, unitAt, place, intoNote, openBox } from './layout'
+import { readWiki } from './wiki'
+import { getVault, linked } from './vault'
+import { wikiAttrs } from './render'
 import { isStretched, lineBreaks, typesetLines, measureLines, measureBreaks } from './measure'
 
 class Break extends WidgetType {
@@ -69,7 +72,7 @@ function buildFor(state: EditorState, ranges: readonly { from: number; to: numbe
 
   const shown = new Set<number>()
   for (const r of ranges) {
-    for (let i = unitIndexAt(l, r.from); i < units.length && starts[i] <= r.to; i++) if (units[i].info) shown.add(i)
+    for (let i = unitIndexAt(l, r.from); i < units.length && starts[i] <= r.to; i++) if (units[i].info && !units[i].virtual) shown.add(i)
   }
   const pinned = [...shown].map(i => units[i]).filter(u => u.justify || u.info!.inline.hides.length)
   measureLines(pinned)
@@ -98,7 +101,9 @@ function buildFor(state: EditorState, ranges: readonly { from: number; to: numbe
     }
 
     const { marks, hides } = u.info!.inline
-    for (const k of marks) out.push(Decoration.mark({ class: k.cls, attributes: k.href ? { 'data-href': k.href, title: k.href } : undefined }).range(from + k.from, from + k.to))
+    for (const k of marks) if (k.wiki) {
+      out.push(Decoration.mark({ attributes: { ...wikiAttrs(k.wiki), title: linked(readWiki(k.wiki)!) ?? (getVault() ? 'There is no such file' : '') } }).range(from + k.from, from + k.to))
+    } else out.push(Decoration.mark({ class: k.cls, attributes: k.href ? { 'data-href': k.href, title: k.href } : undefined }).range(from + k.from, from + k.to))
     let end = 0
     for (const h of hides) {
       if (h.from < end) continue
@@ -172,7 +177,22 @@ export function noteAt(state: EditorState, pos: number): number {
 /** Puts the cursor at the end of a footnote, which opens its source. */
 export function editNote(view: EditorView, number: number) {
   const l = view.state.field(layoutField), note = l.notes[number - 1]
-  if (note) view.dispatch({ selection: { anchor: place(l, note.i).to }, annotations: intoNote.of(true) })
+  // Those of embedded notes cannot be edited here.
+  if (note && !l.units[note.i].virtual) view.dispatch({ selection: { anchor: place(l, note.i).to }, annotations: intoNote.of(true) })
+}
+
+/** What to do when a link to a file is clicked. `source` is the embedded note it is in, if any. Without a link, that note itself is meant. */
+let follow = (_wiki: string | null, _source?: string) => {}
+export const whenFollowed = (f: typeof follow) => { follow = f }
+/** A press on a link that is not over yet, and the selection before it. */
+let pressed: { wiki: string; source?: string; x: number; y: number; selection: EditorSelection | null } | null = null
+
+/** Whether the brackets around the link are showing, because the cursor is in it. Then a click moves the cursor as in any text. */
+function isOpen(view: EditorView, link: HTMLElement): boolean {
+  if (!view.hasFocus || !link.closest('.cm-line')) return false
+  const pos = view.posAtDOM(link), { u, from } = unitAt(view.state, pos), { main } = view.state.selection
+  const mark = u.info?.inline.marks.find(m => m.wiki && pos >= from + m.from && pos <= from + m.to)
+  return !!mark && [main.head, main.anchor].some(p => p >= from + mark.from && p <= from + mark.to)
 }
 
 /** A right click, or on a Mac also one with Ctrl. */
@@ -187,6 +207,26 @@ export const clicks = EditorView.domEventHandlers({
       return true
     }
     const t = e.target as HTMLElement
+    pressed = null
+    const wiki = t.closest<HTMLElement>('[data-wiki]')
+    if (wiki && !e.shiftKey && (e.metaKey || e.ctrlKey || !isOpen(view, wiki))) {
+      const inText = !!wiki.closest('.cm-line')
+      pressed = {
+        wiki: wiki.dataset.wiki!, source: wiki.closest<HTMLElement>('[data-source]')?.dataset.source, x: e.clientX, y: e.clientY,
+        selection: inText && !view.state.field(openBox) ? view.state.selection : null,
+      }
+      // Dragging from a link still selects text.
+      if (inText && !e.metaKey && !e.ctrlKey) return false
+      e.preventDefault()
+      return true
+    }
+    // An embedded note is only for reading, except for the name next to it, which leads to the link.
+    if (t.closest('.embed') && !t.closest('.ghost-tag')) {
+      e.preventDefault()
+      const link = t.closest<HTMLElement>('[data-href]')
+      if (link && (e.metaKey || e.ctrlKey) && /^(https?:|mailto:)/i.test(link.dataset.href!)) open(link.dataset.href, '_blank', 'noopener')
+      return true
+    }
     if (t.closest('.task')) {
       const { u, from } = unitAt(view.state, view.posAtDOM(t.closest('.task')!))
       if (u.prefix.task < 0) return false
@@ -213,5 +253,20 @@ export const clicks = EditorView.domEventHandlers({
       return true
     }
     return false
+  },
+  click(e, view) {
+    const p = pressed
+    pressed = null
+    if (!p || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 4) return false
+    // The press has moved the cursor into the link, which would open its brackets.
+    if (p.selection) view.dispatch({ selection: p.selection })
+    follow(p.wiki, p.source)
+    return true
+  },
+  dblclick(e) {
+    const t = e.target as HTMLElement, source = t.closest<HTMLElement>('.embed [data-source]')?.dataset.source
+    if (!source || t.closest('[data-wiki]')) return false
+    follow(null, source)
+    return true
   },
 })

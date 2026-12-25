@@ -23,7 +23,8 @@ export function numberNotes(units: Unit[], m: Metrics): Notes {
     const u = units[i]
     if (u.box?.label !== undefined) {
       texts.push(i)
-      if (!labels.has(u.box.label)) labels.set(u.box.label, i)
+      const label = (u.scope ?? '') + u.box.label
+      if (!labels.has(label)) labels.set(label, i)
     } else if (u.info?.inline.notes) refs.push(i)
   }
   const at: number[] = [], first: Notes['first'] = [], changed: number[] = []
@@ -31,7 +32,7 @@ export function numberNotes(units: Unit[], m: Metrics): Notes {
   for (const i of refs) {
     const u = units[i], notes: { id: number; pos: number }[] = []
     const mine = u.info!.inline.notes!.map(({ label, from }) => {
-      const text = labels.get(label)
+      const text = labels.get((u.scope ?? '') + label)
       if (text === undefined) return 0
       if (!numbers.has(text)) {
         numbers.set(text, at.push(text))

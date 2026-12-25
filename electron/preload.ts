@@ -11,6 +11,10 @@ const desktop: Desktop = {
   write: call('write'),
   saveAs: call('saveAs'),
   open: call('open'),
+  vault: call('vault'),
+  notes: call('notes'),
+  noteTimes: call('noteTimes'),
+  follow: call('follow'),
   newWindow: call('newWindow'),
   place: call('place'),
   title: call('title'),
@@ -42,6 +46,7 @@ const desktop: Desktop = {
   openDropped: file => ipcRenderer.invoke('openDropped', webUtils.getPathForFile(file)),
   onCommand: f => { ipcRenderer.on('command', (_e, name: Command) => f(name)) },
   onOutline: f => { ipcRenderer.on('outline', (_e, o: Outline | null) => f(o)) },
-  onJump: f => { ipcRenderer.on('jump', (_e, pos: number) => f(pos)) },
+  onJump: f => { ipcRenderer.on('jump', (_e, pos: number, inside?: number) => f(pos, inside)) },
+  onGoTo: f => { ipcRenderer.on('goTo', (_e, sub: string) => f(sub)) },
 }
 contextBridge.exposeInMainWorld('desktop', desktop)

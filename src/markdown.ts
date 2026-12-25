@@ -4,6 +4,7 @@
 import { parser as base, GFM, type MarkdownConfig } from '@lezer/markdown'
 import type { Input, SyntaxNode, Tree } from '@lezer/common'
 import type { Text } from '@codemirror/state'
+import { WIKI, headingKey, isImage, readWiki } from './wiki'
 
 /** One or more ordinary words, up to the start of the next one. No inline markup starts inside. */
 const PROSE = /(?:[a-zA-Z\u00c0-\u024f’]+[.,;]?[ \n](?![ \n]))+/y
@@ -55,10 +56,24 @@ const Footnotes: MarkdownConfig = {
   }],
 }
 
+/** `[[file]]` and `![[file]]`, as Obsidian writes them. */
+const WikiLinks: MarkdownConfig = {
+  defineNodes: ['WikiLink', 'WikiEmbed'],
+  parseInline: [{
+    name: 'WikiLink', before: 'Link',
+    parse(cx, next, pos) {
+      const embed = next === 33
+      if ((!embed && next !== 91) || cx.char(pos + 1) !== 91 || (embed && cx.char(pos + 2) !== 91)) return -1
+      const m = WIKI.exec(cx.slice(pos, cx.end))
+      return m ? cx.addElement(cx.elt(embed ? 'WikiEmbed' : 'WikiLink', pos, pos + m[0].length)) : -1
+    },
+  }],
+}
+
 /** The parser as it comes, which tries every kind of markup at every character. */
-export const plainParser = base.configure([GFM, Footnotes])
+export const plainParser = base.configure([GFM, Footnotes, WikiLinks])
 /** The same, but passing over ordinary words at once. */
-export const parser = base.configure([GFM, Footnotes, {
+export const parser = base.configure([GFM, Footnotes, WikiLinks, {
   parseInline: [{
     name: 'Prose', before: 'Escape',
     parse(cx, _next, pos) {
@@ -68,7 +83,7 @@ export const parser = base.configure([GFM, Footnotes, {
   }],
 }])
 
-export type BoxType = 'html' | 'table' | 'image' | 'comment' | 'front matter' | 'page break' | 'footnote'
+export type BoxType = 'html' | 'table' | 'image' | 'comment' | 'front matter' | 'page break' | 'footnote' | 'embed'
 
 export interface LineCtx {
   kind: 'p' | 'h' | 'code' | 'fence' | 'hr' | 'dim'
@@ -148,6 +163,28 @@ export function frontMatter(doc: Text): Span | null {
     if (/^[\w-]+\s*:/.test(text)) keys = true
   }
   return null
+}
+
+/** Where a heading with everything under it is, or the block with a name such as `^this`. */
+export function section(doc: Text, blocks: readonly Block[], sub: string): { from: number; to: number } | null {
+  const text = (b: Block) => doc.sliceString(b.from, Math.min(doc.length, b.from + b.tree.length)).trimEnd()
+  const whole = (b: Block) => ({ from: doc.lineAt(b.from).from, to: b.from + text(b).length })
+  if (sub[0] === '^') {
+    const mark = sub.toLowerCase()
+    for (let i = 0; i < blocks.length; i++) {
+      const t = text(blocks[i]).toLowerCase()
+      // Below a table or a list, the name stands on a line of its own.
+      if (t === mark && i) return whole(blocks[i - 1])
+      if (t.endsWith(' ' + mark) || t.endsWith('\n' + mark)) return whole(blocks[i])
+    }
+    return null
+  }
+  const level = (b: Block) => +(/^(?:ATX|Setext)Heading(\d)/.exec(b.tree.type.name)?.[1] ?? 0)
+  const title = headingKey(sub)
+  const i = blocks.findIndex(b => level(b) && headingKey(text(b).replace(/\n[=-]+$/, '')) === title)
+  if (i < 0) return null
+  const next = blocks.slice(i + 1).find(b => level(b) && level(b) <= level(blocks[i]))
+  return { from: doc.lineAt(blocks[i].from).from, to: next ? doc.lineAt(next.from).from - 1 : doc.length }
 }
 
 export interface Structure {
@@ -230,7 +267,17 @@ export function readStructure(blocks: readonly Block[], doc: Text): Structure {
         if (k.name === 'HTMLTag' && MEDIA.test(doc.sliceString(base + k.from, base + Math.min(k.to, k.from + 12)))) return box('html')
       }
     }
+    // Obsidian shows embedded files between the lines of a paragraph as well.
+    let shown = 0
+    if (top) for (let k = only; k; k = k.nextSibling) {
+      if (k.name !== 'WikiEmbed') continue
+      const line = doc.lineAt(base + k.from), source = line.text.trim()
+      if (source.length !== k.to - k.from) continue
+      boxes.push({ from: line.from, to: line.to, type: isImage(readWiki(source)!.target) ? 'image' : 'embed' })
+      shown++
+    }
     const first = doc.lineAt(from)
+    if (shown && to <= first.to) return
     if (to <= first.to) return fill(from, to, ctx)
     fill(from, to, { ...ctx, para: from })
     for (let k = only; k; k = k.nextSibling) {
@@ -287,7 +334,7 @@ export function readPrefix(text: string, c: LineCtx): Prefix {
   return { length: at, bullet, task }
 }
 
-export interface Mark { from: number; to: number; cls: string; href?: string }
+export interface Mark { from: number; to: number; cls: string; href?: string; /** For links to files: what is between the brackets. */ wiki?: string }
 /** A range that is hidden unless the cursor touches [near, far]. */
 export interface Hide { from: number; to: number; near: number; far: number; /** Shown in its place. */ text?: string }
 export interface Inline { marks: Mark[]; hides: Hide[]; /** References to footnotes. */ notes?: { from: number; to: number; label: string }[] }
@@ -348,6 +395,15 @@ export function readInline(tree: Tree, slice: (from: number, to: number) => stri
           hide(m[1].from, b, a, b)
           break
         }
+        case 'WikiLink':
+        case 'WikiEmbed': {
+          const source = slice(a, b), { shown } = readWiki(source)!
+          mark(a, b, 't-wiki')
+          if (a >= from && b <= to) marks[marks.length - 1].wiki = source
+          hide(a, a + shown, a, b)
+          hide(b - 2, b, a, b)
+          break
+        }
         case 'URL': {
           const p = ref.node.parent!.name
           if (p !== 'Link' && p !== 'Image' && p !== 'LinkReference') mark(a, b, 't-link', slice(a, b))
@@ -391,4 +447,4 @@ export function readInline(tree: Tree, slice: (from: number, to: number) => stri
 }
 
 export const countWords = (s: string) =>
-  s.replace(/\[\^[^\s[\]]+\]:?|\]\([^)]*\)|https?:\/\/\S+|<[^>]*>/g, ' ').match(/[\p{L}\p{N}]+(?:['’\-.][\p{L}\p{N}]+)*/gu)?.length ?? 0
+  s.replace(/!\[\[[^[\]]*\]\]|\[\[[^[\]|]*\||\[\^[^\s[\]]+\]:?|\]\([^)]*\)|https?:\/\/\S+|<[^>]*>/g, ' ').match(/[\p{L}\p{N}]+(?:['’\-.][\p{L}\p{N}]+)*/gu)?.length ?? 0

@@ -4,21 +4,42 @@
 export interface KeyStatus { any: boolean; missing: string[]; bucket: string; altText: boolean }
 
 /** The cursor or selection, and what is at the top of the window: the line that starts
- * at `line`, scrolled up by `down` pixels of the page. */
-export interface Place { anchor: number; head: number; line: number; down: number; left: number }
+ * at `line`, scrolled up by `down` pixels of the page. In an embedded note, all lines start
+ * at the same place, so `inside` says which of them it is, counted as the layout does. */
+export interface Place { anchor: number; head: number; line: number; inside?: number; down: number; left: number }
 
-export interface Heading { text: string; level: number; pos: number; page: number }
+export interface Heading { text: string; level: number; pos: number; page: number; /** In an embedded document: which line of it, counted as the layout does. All of them have the same `pos`. */ inside?: number }
 /** The headings of a document, and which of them the cursor is under, or -1. */
 export interface Outline { items: Heading[]; current: number }
 
+/** The files around a document. Paths are relative to `base`, with `/` between folders. */
+export interface VaultInfo {
+  /** Changes whenever the list of files does. */
+  id: string
+  base: string
+  /** The document itself. */
+  here: string
+  /** Null if they are the ones the page already has. */
+  files: string[] | null
+}
+export interface NoteText { path: string; /** Null if it cannot be read. */ text: string | null; mtime: number }
+
 /** Requests from the page, answered by the main process. */
 export interface Calls {
-  start(): Promise<{ file: string | null; draft: string; first: boolean; place?: Place; /** Whether the window fills the screen. */ filled: boolean; mac: boolean; /** Whether the outline is open. */ outline: boolean }>
+  start(): Promise<{ file: string | null; draft: string; first: boolean; place?: Place; /** Whether the window fills the screen. */ filled: boolean; mac: boolean; /** Whether the outline is open. */ outline: boolean; /** The heading or block to show, if a link led here. */ goTo?: string }>
   read(path: string): Promise<{ text: string; mtime: number; base: string }>
   mtime(path: string): Promise<number>
   write(path: string, text: string): Promise<number>
   saveAs(name: string): Promise<{ path: string; base: string } | null>
   open(): Promise<void>
+  /** Which files a link in the document can lead to, or null while it is not in a file. `known` is the `id` of the list the page has. */
+  vault(known: string | null): Promise<VaultInfo | null>
+  /** Reads notes of the vault. If they are long, only the first few of them. */
+  notes(paths: string[]): Promise<NoteText[]>
+  /** When notes were changed last. */
+  noteTimes(paths: string[]): Promise<number[]>
+  /** Opens a file of the vault, notes in a window of their own and others in the program for them. */
+  follow(path: string, goTo: string): Promise<void>
   newWindow(draft?: string): Promise<void>
   /** Reports where the cursor is and how far the text is scrolled. */
   place(place: Place): Promise<void>
@@ -63,7 +84,7 @@ export interface Calls {
   watchOutline(): Promise<Outline | null>
   outlineReady(): Promise<void>
   /** Sent by the outline window: goes to a place in the document, and gives the document the focus unless it should `stay`. */
-  jump(pos: number | null, stay: boolean): Promise<void>
+  jump(pos: number | null, stay: boolean, inside?: number): Promise<void>
 }
 
 /** Menu items and window events that the page carries out. */
@@ -75,5 +96,7 @@ export interface Desktop extends Calls {
   openDropped(file: File): Promise<void>
   onCommand(f: (command: Command) => void): void
   onOutline(f: (o: Outline | null) => void): void
-  onJump(f: (pos: number) => void): void
+  onJump(f: (pos: number, inside?: number) => void): void
+  /** A link led to a heading or block of this document, which was open already. */
+  onGoTo(f: (sub: string) => void): void
 }

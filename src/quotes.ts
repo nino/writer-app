@@ -3,7 +3,7 @@
 import type { Block } from './markdown'
 
 /** Parts whose text stays as it is. */
-const VERBATIM = /^(FencedCode|CodeBlock|InlineCode|HTMLTag|Comment|CommentBlock|ProcessingInstruction|ProcessingInstructionBlock|URL|Autolink|LinkReference|LinkTitle|LinkLabel|HorizontalRule|TableDelimiter|FootnoteReference|FootnoteLabel|Escape|Entity)$/
+const VERBATIM = /^(FencedCode|CodeBlock|InlineCode|HTMLTag|Comment|CommentBlock|ProcessingInstruction|ProcessingInstructionBlock|URL|Autolink|LinkReference|LinkTitle|LinkLabel|HorizontalRule|TableDelimiter|FootnoteReference|FootnoteLabel|WikiLink|WikiEmbed|Escape|Entity)$/
 /** Control characters, which quotes have to look past to see what they stand next to. */
 const MARKS = /^(EmphasisMark|StrikethroughMark|LinkMark|HeaderMark|QuoteMark|ListMark|TaskMarker)$/
 const TAG = /<!--[\s\S]*?(?:-->|$)|<(script|style|pre|code|kbd|samp|textarea)\b(?:"[^"]*"|'[^']*'|[^'">])*>[\s\S]*?(?:<\/\1\s*>|$)|<\/?[a-z](?:"[^"]*"|'[^']*'|[^'">])*>/gi

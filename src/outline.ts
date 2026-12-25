@@ -3,7 +3,9 @@
 import type { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import type { Heading, Outline } from '../electron/bridge'
-import { layoutField, type Layout } from './layout'
+import { layoutField, unitIndexAt, type Layout } from './layout'
+import { setTopOfView, topOfView } from './spread'
+import { topInside } from './settle'
 import { sourceBox } from './sourcebox'
 import { pieces } from './render'
 import type { Unit } from './units'
@@ -26,7 +28,7 @@ function headingsIn(u: Unit): Found {
   if (found) return found
   if (u.kind === 'h') {
     // As it is shown on the page, but without footnote numbers and unknown tags.
-    const text = pieces(u.info!.inline, u.prefix.length, u.len)
+    const text = pieces(u.info!.inline, u.prefix.length, u.text.length)
       .filter(p => p.text === undefined && !p.marks.some(m => m.cls === 't-tag')).map(p => u.text.slice(p.from, p.to)).join('')
     found = [{ text: tidy(text), level: +/\bu-h(\d)/.exec(u.cls)![1], at: u.prefix.length }]
   } else {
@@ -47,27 +49,39 @@ export function outlineOf(state: EditorState): Outline {
     // A heading underlined with === can have several lines.
     const more = u.kind === 'h' && under === i - 1 && !/#/.test(u.text.slice(0, u.prefix.length))
     if (u.kind === 'h' && !/#/.test(u.text.slice(0, u.prefix.length))) under = i
-    while (l.breakPos[page] <= start) page++
+    while (l.breaks[page] && (l.breaks[page].index < i || (l.breaks[page].index === i && !l.breaks[page].line))) page++
     for (const { text, level, at } of found) {
       if (more) items[items.length - 1].text += ' ' + text
-      else items.push({ text, level, pos: start + at, page: page + 1 })
-      if (start + (u.kind === 'h' ? 0 : at) <= head) current = items.length - 1
+      else items.push({ text, level, page: page + 1, ...(u.virtual ? { pos: start, inside: i - (unitIndexAt(l, start) - l.units[unitIndexAt(l, start)].embeds!) } : { pos: start + at }) })
+      if (start + (u.kind === 'h' || u.virtual ? 0 : at) <= head) current = items.length - 1
     }
   })
   return { items, current }
 }
 
-/** Puts the cursor at a heading, and the heading near the top of the window. */
-export function jumpTo(view: EditorView, pos: number) {
+/** Puts the cursor at a heading, and the heading near the top of the window. The cursor cannot go to
+ * those `inside` an embedded note, so then the window only scrolls. */
+export function jumpTo(view: EditorView, pos: number, inside?: number) {
   view.plugin(sourceBox)?.close(0)
   pos = Math.min(pos, view.state.doc.length)
+  if (inside !== undefined) {
+    // Text comes into view, gets measured and may move the rest, so look again until it stays.
+    let tries = 0
+    const go = () => {
+      const line = topInside(view, pos, inside)
+      if (line === undefined) return
+      if (Math.abs(line - 16 - topOfView(view)) > 0.5) setTopOfView(view, line - 16)
+      if (++tries < 6) requestAnimationFrame(go)
+    }
+    return go()
+  }
   view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'start', yMargin: 16 }), userEvent: 'select' })
 }
 
 // ---- showing it
 
 /** Fills the window. `jump` goes to a heading, and to the text itself unless `stay` is set. Without a position it only does the latter. */
-export function setUpOutline(jump: (pos: number | null, stay: boolean) => void) {
+export function setUpOutline(jump: (pos: number | null, stay: boolean, inside?: number) => void) {
   const list = $('outline-list')
   let items: Heading[] = [], shown = '', current = -1
   const mark = (i: number) => {
@@ -81,7 +95,7 @@ export function setUpOutline(jump: (pos: number | null, stay: boolean) => void) 
   const go = (i: number, stay: boolean) => {
     if (!items[i]) return
     mark(i)
-    jump(items[i].pos, stay)
+    jump(items[i].pos, stay, items[i].inside)
   }
   // The row must not take the focus, or the list would lose it when it is drawn again.
   list.onclick = e => {

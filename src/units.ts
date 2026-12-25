@@ -3,6 +3,7 @@
 import type { Text } from '@codemirror/state'
 import type { Metrics } from './settings'
 import type { Flow } from './paginate'
+import { embedded, type Origin } from './embeds'
 import { NOTE, noteLabel, readStructure, readPrefix, readInline, countWords, type Block, type Inline, type BoxType, type Prefix, type LineCtx, type BoxRange, type Span } from './markdown'
 
 export interface Box {
@@ -11,6 +12,8 @@ export interface Box {
   /** Of a footnote. */
   label?: string
   lines?: number
+  /** Of an embedded note: the line with the link. */
+  link?: string
 }
 
 /** What is known about a line of text. Shared between identical lines. */
@@ -31,7 +34,7 @@ export type Kind = 'p' | 'h' | 'code' | 'fence' | 'hr' | 'dim' | 'empty' | 'sep'
 
 /** Never changed after creation; measuring makes a new one. */
 export interface Unit extends Flow {
-  /** Length of the source. */
+  /** Length of the source. -1 for the lines of embedded notes, which are not in the document. */
   len: number
   kind: Kind
   cls: string
@@ -57,6 +60,14 @@ export interface Unit extends Flow {
   numbers?: number[]
   /** Under which `info` is kept, for lines that refer to footnotes. */
   key?: string
+  /** Part of an embedded note. */
+  virtual?: boolean
+  /** The path of that note, or of the one inside it that the line comes from. */
+  source?: string
+  /** Tells the footnotes of embedded notes apart. */
+  scope?: string
+  /** How many units in front of this one belong to the note it embeds. */
+  embeds?: number
 }
 
 const NO_PREFIX: Prefix = { length: 0, bullet: '', task: -1 }
@@ -75,8 +86,8 @@ export interface OpenBox extends Span { h: number; box: Box; breakAfter?: boolea
 
 export const isNote = (u?: Unit) => u?.box?.type === 'footnote'
 
-/** Reads the source lines from `from` to `to`. `before` are the units in front of them. */
-export function readUnits(doc: Text, blocks: readonly Block[], from: number, to: number, before: readonly Unit[], special: { open: OpenBox | null; front: Span | null }, m: Metrics): Unit[] {
+/** Reads the source lines from `from` to `to`. `before` are the units in front of them, and `origin` says which embedded note this is. */
+export function readUnits(doc: Text, blocks: readonly Block[], from: number, to: number, before: readonly Unit[], special: { open: OpenBox | null; front: Span | null }, m: Metrics, origin: Origin = []): Unit[] {
   const { lines, boxes } = readStructure(blocks, doc)
   const { open, front } = special
   if (front) boxes.push({ ...front, type: 'front matter' })
@@ -104,6 +115,16 @@ export function readUnits(doc: Text, blocks: readonly Block[], from: number, to:
         const text = doc.sliceString(b.from, b.to), label = NOTE.exec(text), mine = open?.from === b.from
         const box = mine ? open.box : { type: b.type, html: '', label: noteLabel(label![1]), lines: Math.ceil((text.length * m.note.size * 0.46) / m.contentW) }
         units.push({ ...boxUnit(mine ? '' : text, b.to - b.from, box, 0), words: countWords(text), ready: mine })
+        continue
+      }
+      if (b.type === 'embed') {
+        const mine = open?.from === b.from, link = mine ? open.box.link! : doc.sliceString(b.from, b.to)
+        // While the link is being edited, the note it led to stays.
+        const inner = embedded(link, origin, m), box: Box = { type: b.type, html: '', link }
+        if (typeof inner !== 'string') {
+          for (const u of inner) units.push(u)
+          units.push({ ...boxUnit('', b.to - b.from, box, 0), type: 'sep', embeds: inner.length })
+        } else units.push(mine ? boxUnit('', b.to - b.from, open.box, open.h) : { ...boxUnit(inner, b.to - b.from, box, 2 * m.line), ready: false })
         continue
       }
       if (open && b.from === open.from) {
