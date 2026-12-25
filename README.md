@@ -43,6 +43,7 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Typing `[[`** suggests files. Return or Tab puts in the name, with its folder if the name alone would be ambiguous.
 - **`![[picture.png]]`** on a line of its own shows the picture, `![[picture.png|300]]` 300 pixels wide.
 - **`![[note]]`** on a line of its own shows the whole note there, and `![[note#Heading]]` a part of it. Its text runs on over the pages like that of the document, and counts for page numbers, words, footnotes, the outline and printing. It cannot be edited there: a double click opens the file, and a click on its name in the margin opens the link. Changes to embedded files show when the window is used again.
+- **The Window menu** lists the open documents and marks the one used last. Choosing one brings its window to the front. Documents with the same name also show their folder. (Desktop app only.)
 - **Quitting and starting again** brings back all windows with their sizes, positions, cursors and scroll positions. Texts that are not in a file yet come back too, so quitting does not ask about them; closing their window does. A window closed before quitting stays closed. The list is in `session.json` in the app’s data folder.
 - Files are saved about a second after you stop typing. If another program changed the file in the meantime, the app asks instead of overwriting it.
 

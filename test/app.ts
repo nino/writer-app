@@ -382,6 +382,53 @@ await Promise.all([
     for (const p of last.windows()) if (p !== back) await (await last.browserWindow(p)).evaluate((w: Electron.BrowserWindow) => { w.close() }).catch(() => {})
     await end
   }),
+  test('the Window menu lists the open documents', async ({ dir, file, launch }) => {
+    const twin = path.join(dir, 'sub', 'note.md'), other = path.join(dir, 'this & that.md')
+    fs.mkdirSync(path.dirname(twin))
+    for (const f of [file, twin, other]) fs.writeFileSync(f, 'text')
+    const { app, page, menu } = await launch(file)
+    const list = () => app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find(i => i.label === 'Window')!.submenu!.items.filter(i => i.type === 'checkbox').map(i => (i.checked ? '*' : '') + i.label))
+    const shows = async (want: string[], what: string) => {
+      try { await until(async () => JSON.stringify(await list()) === JSON.stringify(want), what) }
+      catch (e) { throw new Error(`${(e as Error).message}, got ${JSON.stringify(await list())}`) }
+    }
+    const open = async (f: string) => {
+      const next = app.waitForEvent('window')
+      await app.evaluate(({ app }, f) => { app.emit('open-file', { preventDefault() {} }, f) }, f)
+      const p = await next
+      await p.waitForFunction(() => window.foolscap)
+      const win = await app.browserWindow(p)
+      // Without a window manager the focus comes late, or not at all.
+      await win.evaluate((w: Electron.BrowserWindow) => { w.focus(); w.emit('focus') })
+      return win
+    }
+    await shows(['*note.md'], 'one document')
+    const second = await open(other)
+    await shows(['note.md', '*this && that.md'], 'two documents')
+    const third = await open(twin), folder = path.basename(dir)
+    await shows([`note.md – ${folder}`, 'this && that.md', '*note.md – sub'], 'the same name twice')
+
+    // Choosing one brings it to the front, and choosing it again keeps its check mark.
+    const first = await app.browserWindow(page)
+    await first.evaluate((w: Electron.BrowserWindow) => { const show = w.show; w.show = () => { show.call(w); w.emit('focus') } })
+    for (let i = 0; i < 2; i++) {
+      await menu(`note.md – ${folder}`)
+      await shows([`*note.md – ${folder}`, 'this && that.md', 'note.md – sub'], 'chosen')
+    }
+    // The settings are not a document.
+    const next = app.waitForEvent('window')
+    await page.locator('#setup').click()
+    await next
+    await third.evaluate((w: Electron.BrowserWindow) => w.close())
+    await shows(['*note.md', 'this && that.md'], 'one closed')
+    await second.evaluate((w: Electron.BrowserWindow) => w.close())
+    await shows(['*note.md'], 'another closed')
+    // Saving under another name.
+    const renamed = path.join(dir, 'renamed.md')
+    await answer(app, 'showSaveDialog', { canceled: false, filePath: renamed })
+    await first.evaluate((w: Electron.BrowserWindow) => { w.webContents.send('command', 'saveAs') })
+    await shows(['*renamed.md'], 'renamed')
+  }),
   test('a right click offers copying and corrections', async ({ file, launch }) => {
     fs.writeFileSync(file, 'one mistaek two')
     const { app, page } = await launch(file)
