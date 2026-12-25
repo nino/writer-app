@@ -88,8 +88,10 @@ async function openWindow({ file = null, draft, bounds, shape, place, goTo }: Pa
     if (!quitting) { Object.assign(state, look(win)); remember() }
   }
   for (const e of ['resize', 'move', 'maximize', 'unmaximize', 'minimize', 'restore', 'enter-full-screen', 'leave-full-screen']) win.on(e as 'resize', looked)
-  win.on('focus', () => { if (!quitting) { session = [...session.filter(s => s !== state), state]; remember(); sendOutline() } })
+  win.on('focus', () => { if (!quitting) { session = [...session.filter(s => s !== state), state]; remember(); sendOutline(); listDocuments() } })
   if (file) win.setRepresentedFilename(file)
+  // The Window menu has a list of its own.
+  if (isMac) win.excludedFromShownWindowsMenu = true
   win.on('closed', () => {
     windows.delete(win)
     // Except on macOS, closing the last window quits the app.
@@ -97,6 +99,7 @@ async function openWindow({ file = null, draft, bounds, shape, place, goTo }: Pa
     remember(true)
     answerConversion(null)
     sendOutline()
+    listDocuments()
     palette.update()
     // The settings and the outline alone do not keep the app running.
     if (!isMac && !windows.size) { settings?.destroy(); palette.destroy() }
@@ -107,6 +110,7 @@ async function openWindow({ file = null, draft, bounds, shape, place, goTo }: Pa
     win.webContents.send('command', quitting ? 'quit' : 'close')
   })
   load(win)
+  listDocuments()
   palette.update()
   return win
 }
@@ -248,6 +252,7 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
     stateOf(e).name = String(name)
     win.setTitle(edited && !isMac ? `${name} (edited)` : name)
     win.setDocumentEdited(!!edited)
+    listDocuments()
   },
   confirmClose: async (e, name) => {
     const r = await dialog.showMessageBox(winOf(e), {
@@ -269,6 +274,7 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
     const open = new Set(windows.values())
     session = session.filter(s => open.has(s))
     remember()
+    listDocuments()
   },
   pdf: async (e, name) => {
     const win = winOf(e), s = stateOf(e)
@@ -340,7 +346,40 @@ function toggleMaximized(win: BrowserWindow) {
   else if (win.isMaximizable()) win.maximize()
 }
 
+/** The names of the open documents, in the order they were opened. Those that share a name also have their folder. */
+function documentLabels() {
+  const list = [...windows.values()]
+  return list.map(({ name, file }) => {
+    const shared = file && list.filter(s => s.name === name).length > 1
+    // A single & would underline the next letter.
+    return (shared ? `${name} – ${path.basename(path.dirname(file))}` : name).replace(/&/g, '&&')
+  })
+}
+let listed = ''
+/** Keeps the Window menu’s list up to date. Items cannot be taken out of a menu, so a change of names builds a new one. */
+function listDocuments() {
+  if (quitting) return
+  if (JSON.stringify(documentLabels()) !== listed) buildMenu()
+  const menu = Menu.getApplicationMenu(), used = front()
+  for (const win of windows.keys()) {
+    const item = menu?.getMenuItemById(`document-${win.id}`)
+    if (item) item.checked = win === used
+  }
+}
+function showDocument(win: BrowserWindow) {
+  if (win.isMinimized()) win.restore()
+  win.show()
+  // The click has toggled the check mark, also where the document in use stays the same.
+  listDocuments()
+}
+
 function buildMenu() {
+  const labels = documentLabels()
+  listed = JSON.stringify(labels)
+  const documents = [...windows.keys()].map((win, i): MenuItemConstructorOptions => ({
+    id: `document-${win.id}`, label: labels[i], type: 'checkbox', checked: win === front(), click: () => showDocument(win),
+  }))
+  const list: MenuItemConstructorOptions[] = documents.length ? [{ type: 'separator' }, ...documents] : []
   const item = (label: string, accelerator: string, command: Command): MenuItemConstructorOptions => ({
     label, accelerator,
     click: (_i, win) => (win as BrowserWindow | undefined)?.webContents.send('command', command),
@@ -390,9 +429,9 @@ function buildMenu() {
       submenu: [
         { label: 'Minimize', accelerator: 'Cmd+M', click: () => { const win = BrowserWindow.getFocusedWindow(); if (win?.isMinimizable()) win.minimize() } },
         { label: 'Zoom', click: () => { const win = BrowserWindow.getFocusedWindow(); if (win && windows.has(win)) toggleMaximized(win) } },
-        { type: 'separator' }, { role: 'front' },
+        { type: 'separator' }, { role: 'front' }, ...list,
       ],
-    } : { role: 'windowMenu' },
+    } : { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }, ...list] },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
 }
