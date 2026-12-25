@@ -52,11 +52,14 @@ export const openBox = StateField.define<OpenBox | null>({
   },
 })
 
+/** Front matter is masked whether its box is open or not, so `shown` tells the two apart. */
+interface Masked extends Span { shown?: boolean }
+
 export interface Layout {
   blocks: readonly Block[]
   fragments: readonly TreeFragment[]
   /** Ranges that the parser does not see. */
-  masked: readonly Span[]
+  masked: readonly Masked[]
   units: readonly Unit[]
   /** Where each unit starts, and after the last one, the document's length + 1. */
   starts: Int32Array
@@ -155,14 +158,14 @@ const sameFlow = (a: Unit, b: Unit) =>
 /** What changed between two states of the document, as one range. */
 interface Edit { fromA: number; toA: number; fromB: number; toB: number }
 
-function editOf(changes: ChangeDesc, before: readonly Span[], after: readonly Span[]): Edit | null {
+function editOf(changes: ChangeDesc, before: readonly Masked[], after: readonly Masked[]): Edit | null {
   let fromA = Infinity, toA = -1, fromB = Infinity, toB = -1
   const add = (a: number, b: number, c: number, d: number) => {
     fromA = Math.min(fromA, a); toA = Math.max(toA, b); fromB = Math.min(fromB, c); toB = Math.max(toB, d)
   }
   changes.iterChangedRanges(add)
-  const moved = before.map(s => ({ from: changes.mapPos(s.from, -1), to: changes.mapPos(s.to, 1) }))
-  const has = (all: readonly Span[], s: Span) => all.some(o => o.from === s.from && o.to === s.to)
+  const moved = before.map(s => ({ ...s, from: changes.mapPos(s.from, -1), to: changes.mapPos(s.to, 1) }))
+  const has = (all: readonly Masked[], s: Masked) => all.some(o => o.from === s.from && o.to === s.to && o.shown === s.shown)
   moved.forEach((s, i) => { if (!has(after, s)) add(before[i].from, before[i].to, s.from, s.to) })
   const back = after.some(s => !has(moved, s)) ? changes.invertedDesc : null
   for (const s of after) if (!has(moved, s)) add(back!.mapPos(s.from, -1), back!.mapPos(s.to, 1), s.from, s.to)
@@ -174,8 +177,8 @@ function build(state: EditorState, old: Layout | null, tr: Transaction | null): 
   const open = state.field(openBox)
   const front = frontMatter(doc)
   const shown = front && !(open && open.from === 0) ? front : null
-  const masked: Span[] = []
-  if (shown) masked.push(shown)
+  const masked: Masked[] = []
+  if (shown) masked.push({ ...shown, shown: true })
   if (open) masked.push({ from: open.from, to: open.to })
   const restyled = !old || tr!.effects.some(e => e.is(relayout) || e.is(vaultChanged))
 

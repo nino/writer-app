@@ -936,6 +936,27 @@ test('front matter shows as a title and a table', '---\ntitle: "Catio 3: Let’s
   ok((await front.innerText()).includes('status: draft: x: "'), 'source as text')
 })
 
+test('front matter shows its changes when its box closes', '---\ntitle: Old\nstatus: draft\n---\n\nText.\n\nMore.', async h => {
+  const front = h.page.locator('.box .front'), box = h.page.locator('.source-box')
+  const edit = async (line: number, text: string) => {
+    await front.click(); await box.waitFor()
+    await box.locator('.cm-line').nth(line).click()
+    await h.page.keyboard.press('End'); await h.page.keyboard.type(text)
+  }
+  await edit(1, 'er'); await h.page.keyboard.press('Escape'); await h.tick()
+  eq(await box.count(), 0)
+  eq(await front.locator('.front-title').innerText(), 'Older')
+  // A new row makes it taller, which moves the text.
+  const { h: before } = (await h.layout()).units[0]
+  await edit(2, 'ed\ntags: cats'); await h.page.locator('.cm-line', { hasText: 'More' }).click(); await h.tick()
+  eq(await box.count(), 0)
+  eq(await front.locator('td').allInnerTexts(), ['drafted', 'cats'])
+  ok((await h.layout()).units[0].h > before, 'taller')
+  // Closing it without a change leaves it as it is.
+  await front.click(); await box.waitFor(); await h.page.keyboard.press('Escape'); await h.tick()
+  eq(await front.locator('.front-title').innerText(), 'Older')
+})
+
 test('justified, indented text is the default', LONG, async h => {
   const u = await h.page.evaluate(() => foolscap.view.state.field(foolscap.layoutField).units.filter(u => u.kind === 'p').slice(0, 3).map(u => [u.justify, u.first]))
   eq(u, [[true, 0], [true, 24], [true, 24]])
