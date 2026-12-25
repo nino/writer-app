@@ -26,6 +26,13 @@ const config: Configuration = {
     category: 'public.app-category.productivity',
     target: ['dmg'],
     icon: layered ? 'build/icon.icon' : 'build/icon.icns',
+    // Each file signed on its own costs a request to Apple’s timestamp server, and by default that is over 700 of them.
+    signIgnore: [
+      // Data files, mostly Chromium’s translations. The signature of the bundle around them covers them.
+      '\\.(pak|dat|bin|nib|icns|car|asar)$',
+      // Symbolic links in the frameworks, which lead to the same files as Versions/A.
+      '/Contents/Frameworks/[^/]+\\.framework/(?!Versions/A/)',
+    ],
     extendInfo: {
       // Other apps may have given .md files a type of their own, so the common one is named as well.
       CFBundleDocumentTypes: [{

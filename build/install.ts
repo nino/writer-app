@@ -31,7 +31,7 @@ function checkQuit() {
 checkQuit()
 try {
   run('pnpm', 'install')
-  run('pnpm', 'dist')
+  run('pnpm', 'package')
 } catch { stop('The build failed, so nothing was installed.') }
 
 const built = path.join(root, 'release', process.arch === 'x64' ? 'mac' : `mac-${process.arch}`, NAME)

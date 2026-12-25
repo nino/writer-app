@@ -9,7 +9,7 @@ pnpm install
 pnpm app      # build and start the desktop app
 pnpm package  # package it into release/, without an installer
 pnpm dist     # the same, with an installer
-pnpm install-app  # on a Mac: do all of this and install the app
+pnpm install-app  # on a Mac: install the dependencies, package the app and install it
 ```
 
 `pnpm dev` serves the same editor in a browser. For live reloading in the desktop shell, run `pnpm bundle` once and start it with `FOOLSCAP_DEV=http://localhost:5173 pnpm electron .` next to the dev server.
