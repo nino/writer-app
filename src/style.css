@@ -297,6 +297,9 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .t-del { text-decoration: line-through }
 .t-u { text-decoration: underline; text-underline-offset: .15em }
 .t-link { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .15em }
+.t-wiki { color: var(--blue); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .15em; cursor: pointer }
+/* The file does not exist. */
+.t-wiki.broken { color: var(--soft); text-decoration-style: dotted }
 .t-img { color: var(--soft); font-style: italic }
 .t-code { font-family: var(--mono); font-size: var(--mono-size); background: var(--tint); border-radius: 0 }
 .t-kbd { font-family: var(--plain); font-size: .8em; box-shadow: 0 0 0 1px var(--faint); border-radius: 0 }
@@ -322,6 +325,12 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .box-content > :first-child { margin-top: 0 }
 .box-content > :last-child { margin-bottom: 0 }
 .box-content img { max-width: 100%; height: auto; vertical-align: top; max-height: calc(var(--page-h) - 2 * var(--my)); object-fit: contain; object-position: left }
+/* An embedded note. Its lines are not in the document, so the cursor cannot go there. */
+.embed { position: relative; cursor: default }
+.embed-text { position: relative; overflow-x: visible; overflow-y: clip }
+.embed .box { cursor: default }
+.embed .gap { cursor: default }
+.embed > .ghost-tag { top: 3px; max-width: calc(var(--mx) - 14px); overflow: hidden; text-overflow: ellipsis; cursor: pointer }
 .front { padding-bottom: var(--line) }
 .front-title { font-size: 2.2em; line-height: 1.2; font-weight: 700; text-align: center; text-wrap: balance; margin: 0 0 .55em }
 .front-title:last-child { margin-bottom: 0 }
@@ -351,6 +360,16 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .source-box .cm-content { font: var(--mono-size)/round(1.3em, 1px) var(--mono); padding: 0; caret-color: var(--blue) }
 .source-box .cm-line { padding: 0 }
 
+/* Files that a link could lead to. */
+body > [class] .cm-tooltip { position: fixed; z-index: 8 }
+body > [class] .cm-tooltip.cm-tooltip-autocomplete { background: var(--field); color: var(--ink); border: 1px solid #000; box-shadow: 3px 3px 0 #0004 }
+body > [class] .cm-tooltip.cm-tooltip-autocomplete > ul { font: 13px/18px var(--ui); min-width: 200px; max-width: min(460px, 90vw); max-height: 200px; scrollbar-width: thin }
+body > [class] .cm-tooltip.cm-tooltip-autocomplete > ul > li { display: flex; gap: 12px; padding: 1px 6px; line-height: 18px }
+body > [class] .cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] { background: #000080; color: #fff }
+.cm-tooltip-autocomplete .cm-completionLabel { flex: 1 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.cm-tooltip-autocomplete .cm-completionDetail { display: none }
+.cm-tooltip-autocomplete .folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft) }
+.cm-tooltip-autocomplete [aria-selected] .folder { color: inherit }
 .cm-panels { font: 14px var(--ui) }
 #scaler .cm-panels.cm-panels-top { position: absolute; z-index: 5; top: 12px; left: 50%; right: auto; translate: -50%; width: min(620px, 94%) }
 #scaler .cm-panel :is(.cm-button, .cm-textfield) { vertical-align: middle; margin: 2px 4px 2px 0 }

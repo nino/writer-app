@@ -9,13 +9,16 @@ import { computeMetrics, metricsCSS, type Settings } from './settings'
 import { settings, keepSetting, storedSettings, SETTINGS_KEY } from './stored'
 import { setSpread, spreading, topOfView, setTopOfView } from './spread'
 import { setUpPanel, startSettingsWindow } from './panel'
-import { frontMatter } from './markdown'
+import { frontMatter, parser, section, topBlocks } from './markdown'
 import { setSheet } from './measure'
 import { clearInfo } from './units'
-import { setBoxSheet, setImageBase, whenStale, clearBoxes } from './boxes'
-import { layoutField, openBox, separators, relayout, staleBoxes, setMetrics, getMetrics, pageOf } from './layout'
-import { settler, settleNow, settled } from './settle'
-import { reveal, clicks } from './reveal'
+import { setBoxSheet, setImageBase, whenStale, clearBoxes, clearLinked } from './boxes'
+import { layoutField, openBox, separators, relayout, staleBoxes, vaultChanged, setMetrics, getMetrics, pageOf } from './layout'
+import { settler, settleNow, settled, insideEmbed, keepingPlace, pageInEmbed, topInside } from './settle'
+import { reveal, clicks, whenFollowed } from './reveal'
+import { linkSuggestions } from './complete'
+import { expecting, getVault, linked, lookAround, notesRead, whenVaultChanges } from './vault'
+import { readWiki } from './wiki'
 import { sourceBox } from './sourcebox'
 import { writingKeys } from './keys'
 import { formatting, BUTTONS, keyName } from './format'
@@ -150,7 +153,7 @@ const makeState = (text: string) => {
   return EditorState.create({
     doc, selection: { anchor: textStart(doc) },
     extensions: [
-      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, formatting, smartTyping, picturePlaces, writingKeys, spreading,
+      openBox, layoutField, separators, settler, reveal, sourceBox, clicks, formatting, smartTyping, linkSuggestions, picturePlaces, writingKeys, spreading,
       history(), search({ top: true }),
       EditorState.phrases.of({ next: 'Next', previous: 'Previous', all: 'All', 'match case': 'Match case', regexp: 'Regexp', 'by word': 'By word', replace: 'Replace', 'replace all': 'Replace all' }),
       keymap.of([...searchKeymap, ...historyKeymap, ...defaultKeymap]),
@@ -176,7 +179,9 @@ function showStyles() {
 function showCount() {
   const l = view.state.field(layoutField)
   const total = l.breaks.length + 1
-  $('count').innerHTML = `<span>Page ${pageOf(l, view.state.selection.main.head)} of ${total}</span> <span class="words">${l.words.toLocaleString('en')} ${l.words === 1 ? 'word' : 'words'}</span>`
+  // The cursor cannot go into an embedded note, so what counts there is what is on screen.
+  const page = pageInEmbed(view) ?? pageOf(l, view.state.selection.main.head)
+  $('count').innerHTML = `<span>Page ${page} of ${total}</span> <span class="words">${l.words.toLocaleString('en')} ${l.words === 1 ? 'word' : 'words'}</span>`
 }
 
 function setText(text: string) {
@@ -217,17 +222,45 @@ function setUpOutlining(open: boolean) {
     $('outline').remove()
     showOutline = d.outline
     button.onclick = () => d.toggleOutline()
-    d.onJump(pos => jumpTo(view, pos))
+    d.onJump((pos, inside) => jumpTo(view, pos, inside))
     return setOutlining(open)
   }
   const win = $('outline'), { keepIn } = movable(win)
-  showOutline = setUpOutline((pos, stay) => {
-    if (pos !== null) jumpTo(view, pos)
+  showOutline = setUpOutline((pos, stay, inside) => {
+    if (pos !== null) jumpTo(view, pos, inside)
     if (!stay && !view.state.field(openBox)) view.focus()
   })
   const toggle = (show: boolean) => { win.hidden = !show; keepIn(); setOutlining(show) }
   button.onclick = () => toggle(win.hidden === true)
   $('close-outline').onclick = () => { toggle(false); view.focus() }
+}
+
+// ---- links to other files
+
+/** Draws everything again that depends on other files. */
+function showLinked() {
+  if (!view) return
+  for (const line of view.state.doc.iterLines()) if (line.includes('[[')) {
+    clearLinked()
+    return keepingPlace(view, () => view.dispatch({ effects: vaultChanged.of(null) }))
+  }
+}
+
+async function followLink(wiki: string | null, source?: string) {
+  const link = wiki === null ? { target: '', sub: '' } : readWiki(wiki)!, path = linked(link, source), name = link.target || link.sub || source
+  if (!files.desktop) return notice('Links to other files only work in the desktop app.', [['OK', () => {}]])
+  if (!link.target && !source) return goTo(link.sub)
+  if (!path) return notice(getVault() === null ? `Save this text first. Then the link can lead to “${name}” in the same folder or vault.` : `There is no file “${name}”.`, [['OK', () => {}]])
+  if (path === getVault()!.here) return link.sub ? goTo(link.sub) : undefined
+  try { await files.desktop.follow(path, link.sub) } catch (e) { notice(`Couldn’t open ${name}: ${(e as Error).message}`, [['OK', () => {}]]) }
+}
+
+/** Puts the cursor at a heading or a block with a name. */
+function goTo(sub: string) {
+  const { doc } = view.state, front = frontMatter(doc)?.to ?? -1
+  const at = section(doc, topBlocks(parser.parse(doc.toString())).filter(b => b.from > front), sub)
+  if (at) jumpTo(view, at.from)
+  else notice(`There is no “${sub.replace(/^\^/, '')}” in ${name}.`, [['OK', () => {}]])
 }
 
 // ---- where the reader is, for the next start
@@ -236,6 +269,11 @@ function setUpOutlining(open: boolean) {
 let restoring = false, placeTimer = 0
 function readPlace(): Place {
   const s = view.scrollDOM, { anchor, head } = view.state.selection.main
+  const inside = insideEmbed(view)
+  if (inside) {
+    const l = view.state.field(layoutField)
+    return { anchor, head, line: l.starts[inside.embed], inside: inside.line, down: inside.above, left: s.scrollLeft }
+  }
   // The editor gives heights in pixels of the screen.
   const y = topOfView(view) * view.scaleY, line = view.lineBlockAtHeight(y)
   return { anchor, head, line: line.from, down: (y - line.top) / view.scaleY, left: s.scrollLeft }
@@ -261,12 +299,14 @@ function restorePlace(p: Place) {
   }
   const hold = () => {
     if (!restoring) return
-    const top = view.lineBlockAt(fit(p.line)).top / view.scaleY + p.down
+    // Until the note has been read, or if it has become shorter, there is only the place of the link.
+    const inside = p.inside === undefined ? undefined : topInside(view, fit(p.line), p.inside)
+    const top = (inside ?? view.lineBlockAt(fit(p.line)).top / view.scaleY) + p.down
     const before = s.scrollTop
     if (Math.abs(top - topOfView(view)) > 0.5 / view.scaleY) setTopOfView(view, top)
     s.scrollLeft = p.left
     const l = view.state.field(layoutField)
-    still = !l.pending && !l.loose && Math.abs(s.scrollTop - before) <= 1 ? still + 1 : 0
+    still = !expecting() && !l.pending && !l.loose && Math.abs(s.scrollTop - before) <= 1 ? still + 1 : 0
     if (still < 4 && ++tries < 240) requestAnimationFrame(hold)
     else stop()
   }
@@ -313,6 +353,7 @@ function setHandle(h: files.Handle | null) {
   handle = h
   if (h) name = h.name
   setImageBase(h?.base)
+  lookAround()
 }
 
 let saving: Promise<void> = Promise.resolve()
@@ -546,6 +587,7 @@ const picturesLoaded = () => Promise.race([
 const clearPages = () => $('paper-out').replaceChildren()
 
 async function exportPDF() {
+  await notesRead()
   printPages()
   await picturesLoaded()
   try { await files.desktop!.pdf(name) }
@@ -661,7 +703,7 @@ function setUpControls() {
     if (picked) openFile(picked)
   })
   $('save').onclick = () => saveCommand()
-  $('print').onclick = async () => { printPages(); await picturesLoaded(); window.print() }
+  $('print').onclick = async () => { await notesRead(); printPages(); await picturesLoaded(); window.print() }
   addEventListener('beforeprint', () => { if (!$('paper-out').firstChild) printPages() })
   addEventListener('afterprint', clearPages)
   if (files.embedded) { $('print').hidden = true; $('save').title = $('save').ariaLabel = 'Copy markdown' }
@@ -713,7 +755,7 @@ function setUpControls() {
     if (files.desktop) files.desktop.openDropped(file)
     else replaceDocument(() => openFile(file))
   }, true)
-  addEventListener('focus', () => checkDisk())
+  addEventListener('focus', () => { checkDisk(); lookAround() })
   addEventListener('pagehide', () => { if (!closing) keepDraft() })
   document.addEventListener('visibilitychange', () => { if (document.hidden && !closing) keepDraft() })
   new ResizeObserver(applyZoom).observe($('desk'))
@@ -762,10 +804,19 @@ async function start() {
   }
 
   view = new EditorView({ parent: $('scaler'), state: makeState(text) })
-  whenStale(keys => view.dispatch({ effects: staleBoxes.of(keys) }))
+  whenStale(keys => keepingPlace(view, () => view.dispatch({ effects: staleBoxes.of(keys) })))
+  whenVaultChanges(showLinked)
+  whenFollowed(followLink)
+  // The files may have been found before there was a view to show them in.
+  if (getVault()) showLinked()
+  else if (desktop && !disk) lookAround()
   applyZoom()
   showCount()
   spreadPages()
+  let counting = 0
+  view.scrollDOM.addEventListener('scroll', () => {
+    if (!counting && view.state.field(layoutField).embeds.size) counting = requestAnimationFrame(() => { counting = 0; showCount() })
+  })
   setUpSettings()
   followSettings()
   setUpZoom()
@@ -788,7 +839,9 @@ async function start() {
   else if (diskReady && dirty) save()
   if (desktop) {
     view.focus()
-    if (info!.place) restorePlace(info!.place)
+    desktop.onGoTo(goTo)
+    if (info!.goTo) goTo(info!.goTo)
+    else if (info!.place) restorePlace(info!.place)
     view.scrollDOM.addEventListener('scroll', reportPlace)
     if (info!.first) for (const id of files.strayDrafts()) desktop.newWindow(id)
     return

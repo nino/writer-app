@@ -6,7 +6,9 @@ import { inStrip, onScreen, placeInRows } from './spread'
 import { Annotation, EditorSelection, EditorState, Prec } from '@codemirror/state'
 import { EditorView, ViewPlugin, keymap, type ViewUpdate } from '@codemirror/view'
 import { defaultKeymap, undo, redo } from '@codemirror/commands'
-import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, place, getMetrics } from './layout'
+import { openBox, setOpenBox, unitAt, layoutField, unitIndexAt, place, getMetrics, depths } from './layout'
+import { completionStatus } from '@codemirror/autocomplete'
+import { linkSuggestions } from './complete'
 import { pointerIsDown } from './reveal'
 import { smartTyping } from './smart'
 
@@ -80,7 +82,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
     this.wide = m.marginX - EDGE <= inset()
     // A picture stays visible below its one line of source; anything else is covered completely.
     const note = this.noteElement(this.noteNumber())
-    if (box.box.type !== 'image') dom.style.minHeight = `${(note?.offsetHeight ?? box.h) + 16}px`
+    if (box.box.type !== 'image' && box.box.type !== 'embed') dom.style.minHeight = `${(note?.offsetHeight ?? box.h) + 16}px`
     dom.innerHTML = `<div class="source-label">${box.box.type === 'html' ? 'HTML' : box.box.type}</div>`
     view.scrollDOM.append(dom)
 
@@ -103,10 +105,13 @@ export const sourceBox = ViewPlugin.fromClass(class {
         doc: view.state.sliceDoc(box.from, box.to),
         selection: { anchor: anchor - box.from, head: head - box.from },
         extensions: [
+          // Escape is for the list of suggestions if there is one, but not while they are only being looked for.
+          Prec.highest(keymap.of([{ key: 'Escape', run: v => completionStatus(v.state) !== 'active' && (box.box.type === 'embed' ? this.leaveEmbed() : leave(1)) }])),
+          linkSuggestions,
           Prec.highest(keymap.of([
             { key: 'ArrowUp', run: atEdge(-1, true) }, { key: 'ArrowDown', run: atEdge(1, true) },
             { key: 'ArrowLeft', run: atEdge(-1, false) }, { key: 'ArrowRight', run: atEdge(1, false) },
-            { key: 'Escape', run: () => leave(1) }, { key: 'Mod-Enter', run: () => leave(1) },
+            { key: 'Mod-Enter', run: () => leave(1) },
             { key: 'Mod-z', run: () => undo(view), preventDefault: true },
             { key: 'Mod-y', mac: 'Mod-Shift-z', run: () => redo(view), preventDefault: true },
             { key: 'Mod-Shift-z', run: () => redo(view), preventDefault: true },
@@ -185,7 +190,7 @@ export const sourceBox = ViewPlugin.fromClass(class {
     const number = unitAt(view.state, box.from).u.number
     view.dispatch({ effects: setOpenBox.of(null) })
     const l = view.state.field(layoutField)
-    const text = (i: number) => l.units[i].kind !== 'sep' && l.units[i].kind !== 'tail'
+    const text = (i: number) => !l.units[i].virtual && l.units[i].kind !== 'sep' && l.units[i].kind !== 'tail'
     const { main } = view.state.selection
     const inside = main.head >= box.from && main.head <= box.to
     if (!dir && !inside) return
@@ -218,6 +223,24 @@ export const sourceBox = ViewPlugin.fromClass(class {
     if (dir) view.focus()
   }
 
+  /** Closes the box of an embedded note without scrolling: the text after it may be many pages away,
+   * and is often another embedded note, which would open next. So the cursor goes to the closest ordinary text. */
+  leaveEmbed() {
+    const { view } = this, box = view.state.field(openBox)
+    if (!box) return false
+    this.tearDown()
+    const l = view.state.field(layoutField), at = unitIndexAt(l, box.from)
+    const text = (i: number) => !l.units[i].virtual && !l.units[i].box && l.units[i].kind !== 'sep' && l.units[i].kind !== 'tail'
+    let i = at - 1
+    while (i >= 0 && !text(i)) i--
+    if (i < 0) for (i = at + 1; i < l.units.length && !text(i);) i++
+    const { from, to } = i < l.units.length ? place(l, i) : { from: -1, to: -1 }
+    // With nowhere to go, the cursor stays, but would open the box again if the text had the focus.
+    if (from >= 0) { view.dispatch({ effects: setOpenBox.of(null), selection: { anchor: i < at ? to : from } }); view.contentDOM.focus({ preventScroll: true }) }
+    else { view.contentDOM.blur(); view.dispatch({ effects: setOpenBox.of(null) }) }
+    return true
+  }
+
   /** Keeps the source in line with the text column while it fits there. Once a line
    * needs more room the box stays wide until it closes, so it never jumps back and forth. */
   fit(state: EditorState) {
@@ -242,7 +265,8 @@ export const sourceBox = ViewPlugin.fromClass(class {
     // The gap before a page break belongs to the same block, so measure from the bottom of the slot.
     // The editor gives positions of blocks in pixels of the screen, not of the page.
     const block = view.lineBlockAt(box.from)
-    const y = inStrip(() => note ? note.getBoundingClientRect().top : view.documentTop + block.bottom - box.h * view.scaleY)
+    const l = view.state.field(layoutField), h = depths(l, unitIndexAt(l, box.from)).at(-1) || box.h
+    const y = inStrip(() => note ? note.getBoundingClientRect().top : view.documentTop + block.bottom - h * view.scaleY)
     return onScreen(() => placeInRows(view, y, this.wide ? inset() : getMetrics().marginX - EDGE))
   }
 

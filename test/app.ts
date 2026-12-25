@@ -1,4 +1,4 @@
-// Drives the built desktop app. Usage: pnpm e2e:app  (on Linux without a display: xvfb-run -a pnpm e2e:app)
+// Drives the built desktop app. Usage: pnpm e2e:app [part of a test’s name]  (on Linux without a display: xvfb-run -a pnpm e2e:app)
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -20,6 +20,7 @@ process.on('exit', () => {
 
 interface Tools { dir: string; file: string; launch(...args: string[]): Promise<{ app: ElectronApplication; page: Page; menu(label: string): Promise<void> }> }
 async function test(name: string, fn: (t: Tools) => Promise<void>) {
+  if (process.argv[2] && !name.includes(process.argv[2])) return
   unfinished.add(name)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'foolscap-'))
   const file = path.join(dir, 'note.md')
@@ -426,6 +427,130 @@ await Promise.all([
     const s = fs.readFileSync(pdf, 'latin1')
     eq((s.match(/\/Type\s*\/Page\b(?!s)/g) ?? []).length, 2, 'pages')
     eq(await page.evaluate(() => desktop!.read('/etc/hostname').then(() => 'read', () => 'refused')), 'refused')
+  }),
+  test('links lead to other files of the vault, and are suggested after [[', async ({ dir, launch }) => {
+    const put = (f: string, t: string) => { const to = path.join(dir, 'vault', f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, t); return to }
+    put('.obsidian/app.json', '{}')
+    put('People/Katherine Read.md', '# Katherine\n\n' + 'A line.\n\n'.repeat(80) + '## Presents\n\nPower bank.')
+    put('People/notes.md', 'about people'); put('Work/notes.md', 'about work')
+    const day = put('journals/day.md', 'I gave [[Katherine Read|Katherine]] a thing. See [[Nobody]] and [[katherine read#Presents|these]].\n\n<div>box</div>\n\nEnd')
+    fs.writeFileSync(path.join(dir, 'outside.md'), 'secret')
+    const { app, page } = await launch(day)
+    await page.locator('.t-wiki.broken').waitFor()
+    eq(await page.locator('.t-wiki').allInnerTexts(), ['Katherine', 'Nobody', 'these'])
+    const next = app.waitForEvent('window')
+    await page.locator('.t-wiki').first().click()
+    const linked = await next
+    await linked.waitForFunction(() => window.foolscap)
+    ok((await text(linked)).startsWith('# Katherine'), 'the linked file opens')
+    // To a heading, in the window that is open already.
+    await page.locator('.t-wiki').nth(2).click()
+    await until(() => linked.evaluate(() => { const v = foolscap.view; return v.state.doc.lineAt(v.state.selection.main.head).text === '## Presents' && v.scrollDOM.scrollTop > 1000 }), 'at the heading')
+    eq(app.windows().length, 2)
+    await page.locator('.t-wiki.broken').click()
+    ok((await page.locator('#notice').innerText()).includes('There is no file “Nobody”'), 'says that the file is missing')
+    eq(app.windows().length, 2)
+
+    const list = page.locator('.cm-tooltip-autocomplete li')
+    await toEnd(page); await page.keyboard.type(' [[kath'); await list.first().waitFor()
+    eq(await list.allInnerTexts().then(a => a.map(t => t.replace(/\s+/g, ' '))), ['Katherine Read People'])
+    await page.keyboard.press('Enter'); await page.keyboard.type(', [[no'); await list.nth(1).waitFor()
+    // Two files have this name, so the link says which.
+    await page.keyboard.press('ArrowDown'); await page.keyboard.press('Tab'); await page.keyboard.type('.')
+    ok(/End \[\[Katherine Read\]\], \[\[(People|Work)\/notes\]\]\.$/.test(await text(page)), (await text(page)).slice(-60))
+    // Files that have come since are found when the window is used again.
+    put('Nobody.md', 'somebody')
+    await page.evaluate(() => dispatchEvent(new Event('focus')))
+    await until(async () => await page.locator('.t-wiki.broken').count() === 0, 'found the new file')
+    // In the source of a box too, where Escape first closes the list only.
+    await page.evaluate(() => { const v = foolscap.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('box') + 3 } }) })
+    await page.locator('.source-box').waitFor()
+    await page.keyboard.type(' [[kat'); await list.first().waitFor()
+    await page.keyboard.press('Escape'); await list.first().waitFor({ state: 'detached' })
+    eq(await page.locator('.source-box').count(), 1, 'the box is still open')
+    const refused = await page.evaluate(async () => [
+      (await desktop!.notes(['../outside.md']))[0].text,
+      await desktop!.follow('../outside.md', '').then(() => 'opened', () => 'refused'),
+    ])
+    eq(refused, [null, 'refused'])
+  }),
+  test('embedded notes and pictures read as one document', async ({ dir, launch }) => {
+    const put = (f: string, t: string | Buffer) => { const to = path.join(dir, 'vault', f); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, t); return to }
+    put('.obsidian/app.json', '{}')
+    put('attachments/Shot 1@2x.png', fs.readFileSync('build/icon.png'))
+    const volume = (n: number) => `---\ntags: x\n---\n# Volume ${n}\n\n` + Array.from({ length: 60 }, (_, i) => `Day ${i} of volume ${n}. ` + 'It rained and we stayed at home. '.repeat(1 + i * n % 5)).join('\n\n') + `\n\n## End of ${n}\n\nLast words.[^1]\n\n![[Shot 1@2x.png|100]]\n\n[^1]: Note of volume ${n}.\n`
+    for (const n of [1, 2, 3]) put(`journals/2014-${n}.md`, volume(n))
+    const master = put('All.md', '# Journals\n\n![[2014-1]]\n\n![[2014-2]]\n\n![[2014-3#End of 3]]\n\n![[All]]\n\n![[Gone]]\n\nAfter all.')
+    const { app, page, menu } = await launch(master)
+    const settled = () => page.waitForFunction(() => { const l = foolscap.view.state.field(foolscap.layoutField); return l.units.some(u => u.text.startsWith('Last words')) && !l.pending && !l.loose })
+    await settled()
+    const pictures = () => page.evaluate(() => [...document.querySelectorAll<HTMLImageElement>('.embed img')].map(i => [i.naturalWidth > 0, i.clientWidth]))
+    const state = () => page.evaluate(() => {
+      const v = foolscap.view, l = v.state.field(foolscap.layoutField)
+      return { all: l.units.map(u => u.text).join('\n'), pages: l.breaks.length + 1, notes: l.notes.length, top: v.scrollDOM.scrollTop, head: v.state.selection.main.head }
+    })
+    let s = await state()
+    ok(s.all.includes('Day 59 of volume 1') && s.all.includes('Day 59 of volume 2') && !s.all.includes('Day 1 of volume 3') && !s.all.includes('tags:'), 'whole notes, or the part asked for')
+    eq(s.notes, 3, 'footnotes')
+    ok(s.pages > 5, `${s.pages} pages`)
+    ok((await page.locator('.embed').count()) >= 1, 'drawn')
+    // What is drawn is as high as what was laid out, from the first page to the last.
+    for (let y = 0; y < s.pages * 1150; y += 700) {
+      await page.evaluate(y => { foolscap.view.scrollDOM.scrollTop = y }, y)
+      await new Promise(r => setTimeout(r, 60))
+      const off = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.embed-text')].map(t => [...t.children].reduce((n, c) => n + c.getBoundingClientRect().height, 0) / foolscap.view.scaleY - parseFloat(t.style.height)).filter(d => Math.abs(d) > 0.6))
+      eq(off, [], `heights at ${y}`)
+    }
+    const shown = await page.evaluate(() => foolscap.view.contentDOM.innerText)
+    ok(shown.includes('contains this text itself') && shown.includes('There is no file “Gone”'), 'says what cannot be shown')
+    ok((await pictures()).length > 0 && (await pictures()).every(([loaded, w]) => loaded && w === 100), JSON.stringify(await pictures()))
+
+    // The outline leads into an embedded note.
+    const next = app.waitForEvent('window')
+    await page.locator('#outline-button').click()
+    const outline = await next
+    await outline.locator('#outline-list > div').filter({ hasText: 'End of 2' }).click()
+    const heading = () => page.evaluate(() => { const h = [...document.querySelectorAll('.embed .u-h2')].find(e => e.textContent === 'End of 2'), v = foolscap.view.scrollDOM.getBoundingClientRect(); return h ? h.getBoundingClientRect().top - v.top : -1 })
+    await until(async () => { const y = await heading(); return y >= 0 && y < 120 }, 'heading at the top')
+    const before = await heading()
+    ok(!/Page 1 of/.test(await page.locator('#count').innerText()), 'page on screen')
+
+    // A change in an embedded file shows, and what is being read stays where it is.
+    put('journals/2014-1.md', volume(1).replace('Day 3 of', 'Changed. '.repeat(400) + 'Day 3 of'))
+    await page.evaluate(() => dispatchEvent(new Event('focus')))
+    await until(async () => (await state()).all.includes('Changed.'), 'reread'); await settled()
+    await new Promise(r => setTimeout(r, 300))
+    ok(Math.abs(await heading() - before) <= 2, `moved from ${before} to ${await heading()}`)
+
+    // Printing has the same pages.
+    const pdf = path.join(dir, 'out.pdf')
+    await answer(app, 'showSaveDialog', { canceled: false, filePath: pdf })
+    await (await app.browserWindow(page)).evaluate((w: Electron.BrowserWindow) => w.focus())
+    await menu('Export as PDF…')
+    await until(() => fs.existsSync(pdf) && fs.statSync(pdf).size > 1000, 'pdf')
+    s = await state()
+    eq((fs.readFileSync(pdf, 'latin1').match(/\/Type\s*\/Page\b/g) ?? []).length, s.pages, 'printed pages')
+
+    // The link opens in a box, and Escape neither scrolls nor opens the next one.
+    await page.evaluate(() => { foolscap.view.scrollDOM.scrollTop = 0 })
+    await page.locator('.embed > .ghost-tag').first().click()
+    await page.locator('.source-box').waitFor()
+    ok((await page.locator('.source-box').innerText()).includes('![[2014-1]]'), 'source')
+    await page.keyboard.press('Escape'); await new Promise(r => setTimeout(r, 200))
+    eq([await page.locator('.source-box').count(), (await state()).top], [0, 0], 'closed')
+    eq(fs.readFileSync(master, 'utf8').split('![[').length, 6, 'the file is as it was')
+
+    // The same place in the middle of an embedded note after a restart.
+    const place = (p: Page) => p.evaluate(() => { const r = foolscap.view.scrollDOM.getBoundingClientRect(), e = [...document.querySelectorAll('.embed .u-p')].find(e => e.getBoundingClientRect().top > r.top + 5)!; return [e.textContent!.slice(0, 20), Math.round(e.getBoundingClientRect().top - r.top)] })
+    await page.evaluate(() => { foolscap.view.scrollDOM.scrollTop = 6000 }); await new Promise(r => setTimeout(r, 500))
+    const was = await place(page), gone = app.waitForEvent('close')
+    await app.evaluate(({ app }) => { app.quit() }).catch(() => {})
+    await gone
+    const again = await launch()
+    await again.page.waitForFunction(() => { const l = foolscap.view.state.field(foolscap.layoutField); return l.units.length > 100 && !l.pending && !l.loose })
+    await new Promise(r => setTimeout(r, 400))
+    const now = await place(again.page)
+    ok(now[0] === was[0] && Math.abs(+now[1] - +was[1]) <= 2, `restored ${now}, not ${was}`)
   }),
   test('opens files dropped on the Dock icon, and each only once', async ({ dir, file, launch }) => {
     const other = path.join(dir, 'other one.md')

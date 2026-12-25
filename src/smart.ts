@@ -30,9 +30,9 @@ function isProse(state: EditorState, pos: number): boolean {
   return !unfinished(before)
 }
 
-/** Whether the text ends inside a tag, a comment, a link address, a footnote’s label or code. */
+/** Whether the text ends inside a tag, a comment, a link address, a footnote’s label, the name of a linked file or code. */
 const unfinished = (before: string) =>
-  /<[a-z!/][^>]*$/i.test(before) || /\]\([^)\s]*$/.test(before) || /\[\^[^\s\]]*$/.test(before) || /https?:\S*$/.test(before) || (before.match(/`/g)?.length ?? 0) % 2 === 1
+  /<[a-z!/][^>]*$/i.test(before) || /\]\([^)\s]*$/.test(before) || /\[\^[^\s\]]*$/.test(before) || /\[\[[^\]|]*$/.test(before) || /https?:\S*$/.test(before) || (before.match(/`/g)?.length ?? 0) % 2 === 1
 
 let enabled = true
 export const setSmart = (on: boolean) => { enabled = on }

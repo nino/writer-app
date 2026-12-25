@@ -38,7 +38,7 @@ function* segments(state: EditorState, from: number, to: number): Generator<Segm
   const l = state.field(layoutField)
   for (let i = unitIndexAt(l, from); i < l.units.length && l.starts[i] <= to; i++) {
     const { u, from: start, to: end } = place(l, i)
-    if (!u.info || (u.kind !== 'p' && u.kind !== 'h')) continue
+    if (!u.info || u.virtual || (u.kind !== 'p' && u.kind !== 'h')) continue
     const s = trim(state, Math.max(from, start + u.prefix.length), Math.min(to, end))
     if (s) yield s
   }
@@ -230,7 +230,7 @@ export const formatting = [pending, typing]
 function selected(state: EditorState): Placed[] {
   const l = state.field(layoutField), { from, to } = state.selection.main
   const out: Placed[] = []
-  for (let i = unitIndexAt(l, from); i < l.units.length && l.starts[i] <= to; i++) out.push(place(l, i))
+  for (let i = unitIndexAt(l, from); i < l.units.length && l.starts[i] <= to; i++) if (!l.units[i].virtual) out.push(place(l, i))
   const text = out.filter(({ u }) => u.kind !== 'sep' && u.kind !== 'tail' && u.kind !== 'empty')
   return text.length ? text : out.slice(0, 1)
 }

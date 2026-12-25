@@ -7,6 +7,7 @@ import { checkB2, upload } from './b2'
 import { keepReachable, look, newBounds, onScreen, readSession, writeSession, type Remembered } from './session'
 import { makePalette } from './palette'
 import { addContextMenu } from './contextmenu'
+import { follow, noteTimes, readNotes, readVault } from './vault'
 import { forgetKeys, missing, readKeys, status, storeKeys } from './keys'
 
 const DEV = process.env.FOOLSCAP_DEV // address of a running `vite` server
@@ -14,7 +15,7 @@ const isMac = process.platform === 'darwin'
 const FILTERS = [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
 
 /** Per window: the file it holds, the files it may touch, and whether it may close. */
-interface State extends Remembered { allowed: Set<string>; mayClose: boolean; first: boolean; name: string; outline?: Outline }
+interface State extends Remembered { allowed: Set<string>; mayClose: boolean; first: boolean; name: string; outline?: Outline; goTo?: string }
 const windows = new Map<BrowserWindow, State>()
 /** The windows to bring back at the next start, the front one last. Those that close because the app quits stay in it. */
 let session: State[] = []
@@ -45,12 +46,16 @@ function checkReach(win: BrowserWindow) {
   resting.set(win, setTimeout(() => { resting.delete(win); keepReachable(win) }, 400))
 }
 
-async function openWindow({ file = null, draft, bounds, shape, place }: Partial<Remembered> = {}) {
+async function openWindow({ file = null, draft, bounds, shape, place, goTo }: Partial<Remembered> & { goTo?: string } = {}) {
   if (file) {
     file = path.resolve(file)
     const target = await real(file)
     for (const [win, s] of windows) {
-      if (s.file && (await real(s.file)) === target) { win.show(); return win }
+      if (s.file && (await real(s.file)) === target) {
+        win.show()
+        if (goTo) win.webContents.send('goTo', goTo)
+        return win
+      }
     }
     app.addRecentDocument(file)
   }
@@ -64,7 +69,7 @@ async function openWindow({ file = null, draft, bounds, shape, place }: Partial<
   const state: State = {
     file, allowed: new Set(file ? [file] : []), mayClose: false,
     // The first untitled window continues the last draft; later ones start their own.
-    draft: draft ?? (first && !file ? 'main' : `${Date.now()}-${nextId++}`), first, place,
+    draft: draft ?? (first && !file ? 'main' : `${Date.now()}-${nextId++}`), first, place, goTo,
     name: file ? path.basename(file) : 'Untitled',
   }
   windows.set(win, state)
@@ -201,7 +206,7 @@ function setFile(win: BrowserWindow, file: string) {
 
 /** One handler for every call in the bridge; a missing or mistyped one does not compile. */
 const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) => ReturnType<Calls[K]> } = {
-  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first, place: s.place, filled: filled(winOf(e)), mac: isMac, outline: palette.isOpen() } },
+  start: async e => { const s = stateOf(e); return { file: s.file, draft: s.draft, first: s.first, place: s.place, filled: filled(winOf(e)), mac: isMac, outline: palette.isOpen(), goTo: s.goTo } },
   read: async (e, file) => {
     check(e, file)
     const text = await fs.readFile(file, 'utf8')
@@ -224,6 +229,13 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
   open: async e => {
     const r = await dialog.showOpenDialog(winOf(e), { filters: FILTERS, properties: ['openFile', 'multiSelections'] })
     for (const f of r.filePaths) await openWindow({ file: f })
+  },
+  vault: async (e, known) => { const { file } = stateOf(e); return file ? readVault(file, known) : null },
+  notes: async (e, paths) => { const { file } = stateOf(e); return file ? readNotes(file, paths.map(String)) : [] },
+  noteTimes: async (e, paths) => { const { file } = stateOf(e); return file ? noteTimes(file, paths.map(String)) : [] },
+  follow: async (e, inside, goTo) => {
+    const { file } = stateOf(e), note = file && await follow(file, String(inside))
+    if (note) await openWindow({ file: note, goTo: String(goTo) || undefined })
   },
   newWindow: async (_e, draft) => {
     if (!draft) { await openWindow(); return }
@@ -312,11 +324,11 @@ const handlers: { [K in keyof Calls]: (e: Event, ...args: Parameters<Calls[K]>) 
   outline: async (e, o) => { stateOf(e).outline = o; if (winOf(e) === front()) sendOutline() },
   watchOutline: async () => { const win = front(); return win ? windows.get(win)!.outline ?? null : null },
   outlineReady: async () => palette.ready(),
-  jump: async (_e, pos, stay) => {
+  jump: async (_e, pos, stay, inside) => {
     const win = front()
     if (!win) return
     if (!stay) win.show()
-    if (pos !== null) win.webContents.send('jump', pos)
+    if (pos !== null) win.webContents.send('jump', pos, inside)
   },
 }
 for (const [name, f] of Object.entries(handlers)) ipcMain.handle(name, f as (e: Event, ...args: unknown[]) => unknown)

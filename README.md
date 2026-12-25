@@ -39,6 +39,10 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Pictures** dropped on the page or pasted are uploaded to Backblaze B2 (desktop app only), in the sizes and formats of the `/blog-images` page in ninoes. Their HTML goes into the text once the upload is complete; until then a mark shows the place. Alt text can be typed in the window that opens, or written by Claude.
 - **The keys for that** are entered in *Settings*, one `NAME=value` per line: `B2_APPLICATION_KEY_ID`, `B2_APPLICATION_KEY`, `BUCKET_NAME`, `BUCKET_URL` and, for alt text, `ANTHROPIC_API_KEY`. They are encrypted with the system’s keychain and the page cannot read them back. B2’s master key does not work; make an application key that can write to the bucket.
 - **Settings** has paper size, margins, typeface, line spacing, justified text, and either a first-line indent or space between paragraphs. Text is justified, indented and set in Times New Roman by default. Code is set in Courier Prime, with lower-case letters nine tenths as tall as those of the text. Justified paragraphs are broken into lines as a whole (Knuth–Plass), so that word spaces are as even as possible; an edit can therefore move earlier line breaks of the same paragraph. Long words in them are hyphenated, for English, German, French or Spanish. Text in scripts such as Arabic, Thai or Chinese is left to the browser’s line breaking. With indents, a paragraph after a heading, list, table or empty line starts flush left. *Pages side by side* shows as many pages in a row as the window has room for at the current zoom. The settings belong to the app and are not written into files. The desktop app’s windows draw their own frames, so that they look the same on every system. There is one settings window for all documents, and a change applies to all of them. Its buttons that convert quotes and dashes work on the document used last.
+- **Links to other files** (`[[note]]`, `[[note|alias]]`, `[[note#Heading]]`, `[[note#^block]]`) work as in Obsidian, in the desktop app. A click opens the file in a window of its own; other kinds of files open in their own program. The vault is the closest folder around the document with an `.obsidian` folder in it, or else just the document’s own folder. A name without a path is enough. If several files have it, those in or below the document’s folder come first, then the one with the shortest path. Links that lead nowhere are grey, and a click on one creates nothing. While the cursor is in a link, ⌘ or Ctrl opens it.
+- **Typing `[[`** suggests files. Return or Tab puts in the name, with its folder if the name alone would be ambiguous.
+- **`![[picture.png]]`** on a line of its own shows the picture, `![[picture.png|300]]` 300 pixels wide.
+- **`![[note]]`** on a line of its own shows the whole note there, and `![[note#Heading]]` a part of it. Its text runs on over the pages like that of the document, and counts for page numbers, words, footnotes, the outline and printing. It cannot be edited there: a double click opens the file, and a click on its name in the margin opens the link. Changes to embedded files show when the window is used again.
 - **Quitting and starting again** brings back all windows with their sizes, positions, cursors and scroll positions. Texts that are not in a file yet come back too, so quitting does not ask about them; closing their window does. A window closed before quitting stays closed. The list is in `session.json` in the app’s data folder.
 - Files are saved about a second after you stop typing. If another program changed the file in the meantime, the app asks instead of overwriting it.
 
@@ -68,8 +72,13 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/panel.ts`, `src/stored.ts` | The settings: their form or window, and how windows share them |
 | `src/outline.ts` | The outline: reading it from the layout, and its window |
 | `src/spread.ts` | Pages in rows: the browser draws them as columns, while the editor goes on seeing one long strip |
+| `src/wiki.ts` | Links between files: how they are written, which file they mean, and what to suggest. No DOM |
+| `src/vault.ts` | The files around the document, and the texts of embedded notes |
+| `src/embeds.ts`, `src/embedded.ts` | Embedded notes: their lines as units of the layout, and drawing them |
+| `src/complete.ts` | The suggestions after `[[` |
 | `src/files.ts` | Files on disk, in the desktop app or a browser |
 | `electron/` | Windows, menus, dialogs, file access. `bridge.ts` has the types both sides share |
+| `electron/vault.ts` | Finds the vault, lists and reads its files, and refuses all others |
 | `electron/session.ts` | The open windows, for the next start, and keeping them on the screen |
 | `electron/contextmenu.ts` | What a right click shows |
 | `electron/palette.ts` | When and where the outline window shows |
@@ -102,3 +111,5 @@ The last three run TypeScript directly, which needs Node 22.18 or later. The edi
 - A table, image or HTML block never splits. One taller than a page is cut off at the bottom of that page.
 - A single paragraph of many thousands of words responds more slowly (25 to 50 ms per keystroke at 14,000 words), because it is redrawn as a whole.
 - Maths is shown as plain text. References to footnotes inside tables and HTML are too, and a footnote itself can contain paragraphs, but no lists, code blocks or pictures.
+- Pictures and notes embedded in the middle of a line, a list or a quotation show as links.
+- The search does not look inside embedded notes, and the suggestions do not know the `aliases` in front matter.
