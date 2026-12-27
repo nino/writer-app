@@ -56,6 +56,8 @@ export const hangStyle = (w: number) => `width:${w}px;margin-left:${-w}px`
 
 const pin = Decoration.widget({ widget: new Break(false, true), side: -1 })
 const hyphenated = Decoration.widget({ widget: new Break(true, true), side: -1 })
+/** The same, as a style of the letter before the break. To the spell-checker, a widget would end the word. */
+const hyphenatedLetter = Decoration.mark({ class: 'hyphen-after' })
 /** At the end of a sheet, where the gap to the next one already ends the line. */
 const onlyHyphen = Decoration.widget({ widget: new Break(true, false), side: -2 })
 const conceal = Decoration.replace({})
@@ -121,7 +123,8 @@ function buildFor(state: EditorState, ranges: readonly { from: number; to: numbe
       out.push(Decoration.line({ class: 'pinned' }).range(from))
       for (const b of lineBreaks(u)) {
         const hyphen = u.justify && u.info!.hyphens?.includes(b)
-        if (!gaps.has(from + b)) out.push((hyphen ? hyphenated : pin).range(from + b))
+        if (hyphen && !gaps.has(from + b) && !hides.some(h => h.from < b && h.to >= b)) out.push(hyphenatedLetter.range(from + b - 1, from + b))
+        else if (!gaps.has(from + b)) out.push((hyphen ? hyphenated : pin).range(from + b))
         else if (hyphen) out.push(onlyHyphen.range(from + b))
       }
     }

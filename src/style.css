@@ -67,6 +67,8 @@ button { font: 14px var(--ui); color: var(--ink); background: none; border: 0; p
 #bar nav button { --x: 5px }
 #bar :is(#print, #setup) { --x: 8px }
 .hyphen::before { content: '-' }
+/* With the line break after it. */
+.hyphen-after::after { content: '-\A' }
 .icon { display: block; flex: none }
 :is(button, input, select, textarea):focus-visible { outline: 1px dotted var(--ink); outline-offset: 1px }
 button:focus-visible { outline-offset: -4px }

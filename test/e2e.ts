@@ -384,7 +384,7 @@ test('long words are hyphenated in justified text', ('Nevertheless, *extraordina
   const r = await h.page.evaluate(() => {
     const l = foolscap.view.state.field(foolscap.layoutField), u = l.units[0], { breaks, hyphens } = u.info!
     const el = document.querySelector('.cm-line.u-p')!, right = el.getBoundingClientRect().right
-    const ends = [...el.querySelectorAll('.hyphen')].map(e => { const r = document.createRange(); r.selectNode(e); return Math.max(...[...e.getClientRects()].map(r => r.right)) - right })
+    const ends = [...el.querySelectorAll('.hyphen, .hyphen-after')].map(e => { const r = document.createRange(); r.selectNode(e); return Math.max(...[...e.getClientRects()].map(r => r.right)) - right })
     return { breaks: breaks!, hyphens: hyphens!, ends, pages: l.breakPos, text: u.text }
   })
   ok(r.hyphens.length > 5, 'hyphens: ' + r.hyphens.length)
@@ -396,6 +396,16 @@ test('long words are hyphenated in justified text', ('Nevertheless, *extraordina
   // Paper shows the same ones.
   await h.page.evaluate(() => dispatchEvent(new Event('beforeprint')))
   eq(await h.page.locator('#paper-out .hyphen').count(), r.hyphens.length, 'printed')
+  // The cursor passes the break like any other place in the word, and typing there changes nothing else.
+  const at = r.hyphens.find(p => p < r.pages[0] && !/[*`]/.test(r.text.slice(p - 4, p + 4)))!
+  const head = () => h.page.evaluate(() => foolscap.view.state.selection.main.head)
+  await h.put(at - 1)
+  const places: number[] = []
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft']) { await h.page.keyboard.press(key); places.push(await head() - at) }
+  eq(places, [0, 1, 0, -1], 'arrow keys')
+  await h.page.keyboard.press('End'); eq(await head(), at, 'End')
+  await h.page.keyboard.type('x'); eq(await h.text(), r.text.slice(0, at) + 'x' + r.text.slice(at), 'typed at the break')
+  await h.page.keyboard.press('Backspace'); eq(await h.text(), r.text, 'deleted at the break')
   await setUp(h, { hyphens: 'none' }); await h.page.evaluate(() => foolscap.settle())
   eq(await h.page.evaluate(() => foolscap.view.state.field(foolscap.layoutField).units[0].info!.hyphens), [], 'off')
 })

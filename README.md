@@ -113,4 +113,5 @@ The last three run TypeScript directly, which needs Node 22.18 or later. The edi
 - A single paragraph of many thousands of words responds more slowly (25 to 50 ms per keystroke at 14,000 words), because it is redrawn as a whole.
 - Maths is shown as plain text. References to footnotes inside tables and HTML are too, and a footnote itself can contain paragraphs, but no lists, code blocks or pictures.
 - Pictures and notes embedded in the middle of a line, a list or a quotation show as links.
+- In a word that is split between two pages, the spell-checker sees two words.
 - The search does not look inside embedded notes, and the suggestions do not know the `aliases` in front matter.

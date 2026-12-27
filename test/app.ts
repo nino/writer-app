@@ -71,6 +71,46 @@ await Promise.all([
     await page.getByText('Keep this version').click()
     await until(() => fs.readFileSync(file, 'utf8') === 'from elsewhere!', 'keep mine')
   }),
+  test('the spell-checker sees hyphenated words whole', async ({ dir, file, launch }) => {
+    // A stand-in for the dictionary, which would have to be downloaded: it knows every word but one.
+    const preload = path.join(dir, 'spelling.cjs')
+    fs.writeFileSync(preload, `const { webFrame, contextBridge } = require('electron'), seen = []
+      contextBridge.exposeInMainWorld('checked', () => seen)
+      webFrame.setSpellCheckProvider('en-GB', { spellCheck(words, done) { seen.push(...words); done(words.filter(w => w === 'inconveniencingly')) } })`)
+    fs.writeFileSync(file, '')
+    const { app, page } = await launch(file)
+    await app.evaluate(({ BrowserWindow, Menu }, filePath) => {
+      const page = BrowserWindow.getAllWindows()[0].webContents
+      page.session.registerPreloadScript({ type: 'frame', filePath })
+      Menu.prototype.popup = () => {}
+      page.on('context-menu', (_e, p) => { if (p.misspelledWord) page.replaceMisspelling('annoying') })
+    }, preload)
+    await page.reload(); await page.waitForFunction(() => window.foolscap)
+    // Lines of few, long words that cannot be split, moved along until the one that can be is hyphenated.
+    const found = await page.evaluate(() => {
+      const v = foolscap.view, word = 'inconveniencingly'
+      for (let n = 1; n < 60; n++) {
+        const text = 'I'.repeat(n) + ' strengths'.repeat(6) + ' ' + word + ' strengths'.repeat(3)
+        v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text } })
+        foolscap.settle()
+        const start = text.indexOf(word), breaks = v.state.field(foolscap.layoutField).units[0].info!.hyphens ?? []
+        if (breaks.some(b => b > start && b < start + word.length)) {
+          v.focus(); v.dispatch({ changes: { from: 0, to: v.state.doc.length } })
+          return { start, text }
+        }
+      }
+    })
+    ok(found, 'hyphenated')
+    const { start, text: words } = found!
+    await page.keyboard.type(words + ' ')
+    const checked = () => page.evaluate(() => (window as unknown as { checked(): string[] }).checked())
+    await until(async () => (await checked()).includes('inconveniencingly'), 'the whole word')
+    const before = await text(page)
+    // Right-click its second half.
+    const at = await page.evaluate(s => { const c = foolscap.view.coordsAtPos(s + 'inconveniencing'.length)!; return { x: c.left, y: (c.top + c.bottom) / 2 } }, start)
+    await until(async () => { await page.mouse.click(at.x, at.y, { button: 'right' }); return await text(page) !== before }, 'replaced')
+    eq(await text(page), before.replace('inconveniencingly', 'annoying'))
+  }),
   test('closing right after typing still saves', async ({ file, launch }) => {
     fs.writeFileSync(file, 'a')
     const { app, page } = await launch(file)
