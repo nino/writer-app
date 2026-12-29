@@ -20,7 +20,7 @@ export interface Settings {
   justify: boolean
   /** Language to hyphenate justified text in, or 'none'. */
   hyphens: string
-  /** Typographic quotes and dashes while typing. */
+  /** Typographic quotes, dashes and ellipses while typing. */
   smart: boolean
   /** Pages next to each other, as many as fit. */
   spread: boolean

@@ -1,18 +1,20 @@
-/** Typographic quotes and dashes in the editor: while typing, or in the whole document at once. */
+/** Typographic quotes, dashes and ellipses in the editor: while typing, or in the whole document at once. */
 import { Prec, type ChangeSpec, type EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { isolateHistory } from '@codemirror/commands'
 import { frontMatter } from './markdown'
-import { ONLY_MARKS, turn, type Edit, type smarten } from './quotes'
+import { definitions, ONLY_MARKS, turn, type Edit, type smarten } from './quotes'
 import { layoutField, openBox, unitAt } from './layout'
 
 /** Converts the whole document and returns how many places changed. */
 export function convert(view: EditorView, how: typeof smarten): number {
   const { state } = view, front = frontMatter(state.doc)?.to ?? -1
   const changes: Edit[] = []
-  for (const b of state.field(layoutField).blocks) {
-    if (b.from <= front) continue
-    for (const e of how(b, state.sliceDoc(b.from, b.from + b.tree.length))) changes.push({ from: b.from + e.from, to: b.from + e.to, insert: e.insert })
+  const blocks = state.field(layoutField).blocks.filter(b => b.from > front)
+  const read = (b: typeof blocks[number]) => state.sliceDoc(b.from, b.from + b.tree.length)
+  const defined = new Set(blocks.flatMap(b => definitions(b, read(b))))
+  for (const b of blocks) {
+    for (const e of how(b, read(b), defined)) changes.push({ from: b.from + e.from, to: b.from + e.to, insert: e.insert })
   }
   if (changes.length) view.dispatch({ changes, userEvent: 'input.format', annotations: isolateHistory.of('full') })
   return changes.length
@@ -55,6 +57,8 @@ function whileTyping(before: string, typed: string): { back: number; insert: str
     if (before.endsWith('–')) return { back: 2, insert: '—' }
     return /(?:^|[^-])-$/.test(before) && !before.endsWith('<!-') ? { back: 2, insert: '–' } : null
   }
+  // After a backslash, the first dot is escaped. After an address, “…” would become part of it.
+  if (typed === '.') return /(?:^|[^.\\])\.\.$/.test(before) && !/\bwww\.\S*$/i.test(before) ? { back: 3, insert: '…' } : null
   // A line that starts with a dash: only now is it clear that it is no rule.
   const m = /^[\s>]*(-{2,3})( ?)$/.exec(before)
   if (m && /[\p{L}\p{N}]/u.test(typed)) return { back: m[1].length + m[2].length + 1, insert: (m[1].length === 2 ? '–' : '—') + m[2] + typed }
@@ -62,7 +66,7 @@ function whileTyping(before: string, typed: string): { back: number; insert: str
 }
 
 export const smartTyping = Prec.low(EditorView.inputHandler.of((view, from, to, text) => {
-  if (!enabled || text.length !== 1 || !/["'\-\p{L}\p{N}]/u.test(text) || view.composing) return false
+  if (!enabled || text.length !== 1 || !/["'.\-\p{L}\p{N}]/u.test(text) || view.composing) return false
   const { state } = view, line = state.doc.lineAt(from)
   const change = whileTyping(state.sliceDoc(line.from, from), text)
   if (!change || !isProse(state, from)) return false

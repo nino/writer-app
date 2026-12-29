@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { parser, topBlocks } from '../src/markdown'
-import { plainen, smarten } from '../src/quotes'
+import { definitions, plainen, smarten } from '../src/quotes'
 
 function convert(text: string, how: typeof smarten) {
   let out = '', at = 0
-  for (const b of topBlocks(parser.parse(text))) {
-    for (const e of how(b, text.slice(b.from, b.from + b.tree.length))) {
+  const blocks = topBlocks(parser.parse(text)), read = (b: typeof blocks[number]) => text.slice(b.from, b.from + b.tree.length)
+  const defined = new Set(blocks.flatMap(b => definitions(b, read(b))))
+  for (const b of blocks) {
+    for (const e of how(b, read(b), defined)) {
       out += text.slice(at, b.from + e.from) + e.insert
       at = b.from + e.to
     }
@@ -14,7 +16,7 @@ function convert(text: string, how: typeof smarten) {
 }
 const smart = (s: string) => convert(s, smarten), plain = (s: string) => convert(s, plainen)
 
-describe('typographic quotes and dashes', () => {
+describe('typographic quotes, dashes and ellipses', () => {
   it.each([
     [`"Hello," she said. "It's 'fine'."`, '“Hello,” she said. “It’s ‘fine’.”'],
     [`"'Quoted' first," and "last 'quoted'"`, '“‘Quoted’ first,” and “last ‘quoted’”'],
@@ -23,6 +25,7 @@ describe('typographic quotes and dashes', () => {
     ['yes---"no"---yes ("maybe")', 'yes—“no”—yes (“maybe”)'],
     ['*"Hi"* **"there"** "*you*"', '*“Hi”* **“there”** “*you*”'],
     ['# "A" title\n\n- "one"\n- \'two\'\n\n> "three"', '# “A” title\n\n- “one”\n- ‘two’\n\n> “three”'],
+    ['"Well..." he said. "...and [...] so...."', '“Well…” he said. “…and […] so….”'],
     ['A line\n"next"', 'A line\n“next”'],
     ['["x"](http://a.b/--c "title") "y"', '[“x”](http://a.b/--c "title") “y”'],
   ])('%s', (from, to) => {
@@ -31,6 +34,8 @@ describe('typographic quotes and dashes', () => {
   })
   it.each([
     '`"a" -- b`', '```\n"a" -- b\n```', '    "a" -- b', 'one\n\n---\n\ntwo', 'Title\n--', 'a | b\n--|--\nc | d',
+    '`a...`', '\\...', 'a..b', '<!-- a... -->', '[a](http://b.c/d...e)', 'http://a.b/c... d', 'www.a.b/c... d',
+    '[It\'s...] ![b...][]\n\n> [it\'s...]: http://c.d\n\n[b...]: e.png',
     '<!-- "a" -- b -->', '<a title="x--y">z</a>', '<p class="a">\n<code>"b" -- c</code>\n</p>', '\\"a\\"', '[a]: http://b.c "d--e"', '-----', '->, -->',
     '<style>\na::before { content: "--" }\n</style>',
   ])('leaves alone: %s', s => { expect(smart(s)).toBe(s) })

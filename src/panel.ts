@@ -12,7 +12,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 interface Uses {
   changed(name: keyof Settings): void
-  /** Converts the quotes and dashes of the document. Returns the number of changes, or null without a document. */
+  /** Converts the quotes, dashes and ellipses of the document. Returns the number of changes, or null without a document. */
   convert(how: Conversion): Promise<number | null>
   close(): void
 }

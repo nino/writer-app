@@ -70,7 +70,7 @@ export interface Calls {
   fit(width: number, height: number): Promise<void>
   /** Sent by the settings window: which document its buttons are for, and how many are open. */
   front(): Promise<{ name: string; count: number }>
-  /** Sent by the settings window: converts the quotes and dashes of that document. */
+  /** Sent by the settings window: converts the quotes, dashes and ellipses of that document. */
   convert(how: Conversion): Promise<number | null>
   /** The document’s answer to that: the number of changes. */
   converted(n: number): Promise<void>

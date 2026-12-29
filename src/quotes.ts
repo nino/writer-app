@@ -1,4 +1,4 @@
-/** Typographic quotes and dashes: “ ” ‘ ’, -- for –, --- for —. Finds what to change in
+/** Typographic quotes, dashes and ellipses: “ ” ‘ ’, -- for –, --- for —, ... for …. Finds what to change in
  * either direction, leaving code, addresses, HTML tags and front matter alone. No DOM. */
 import type { Block } from './markdown'
 
@@ -10,11 +10,29 @@ const TAG = /<!--[\s\S]*?(?:-->|$)|<(script|style|pre|code|kbd|samp|textarea)\b(
 /** Lines of nothing but marks are rules or table borders, or underline a heading. */
 export const ONLY_MARKS = /^[\s>|:=–—-]*$/
 
+const normal = (label: string) => label.slice(1, -1).trim().replace(/\s+/g, ' ').toLowerCase()
+/** The labels that a block defines, as in `[label]: address`. */
+export function definitions(block: Block, text: string): string[] {
+  const out: string[] = []
+  block.tree.iterate({ enter({ name, node }) {
+    const label = name === 'LinkReference' && node.getChild('LinkLabel')
+    if (label) out.push(normal(text.slice(label.from, label.to)))
+  } })
+  return out
+}
+
 /** For each character of a block: 0 text, 1 to be skipped as if it were not there, 2 to be skipped like a word. */
-function readMask(block: Block, text: string): Uint8Array {
+function readMask(block: Block, text: string, defined?: ReadonlySet<string>): Uint8Array {
   const mask = new Uint8Array(text.length)
   block.tree.iterate({
-    enter({ name, from, to }) {
+    enter({ name, from, to, node }) {
+      // The text of `[label]` or `[label][]` is what finds its definition.
+      if (defined?.size && (name === 'Link' || name === 'Image') && !node.getChild('URL')) {
+        const label = node.getChild('LinkLabel'), end = label ? label.from : to
+        if ((!label || label.to - label.from === 2) && defined.has(normal(text.slice(name === 'Image' ? from + 1 : from, end)))) { mask.fill(2, from, to); return false }
+      }
+      // Dots after a bare address are not part of it, but “…” would be.
+      if (name === 'URL') while (text[to] === '.') to++
       if (MARKS.test(name)) mask.fill(1, from, to)
       else if (VERBATIM.test(name)) { mask.fill(/^(HTMLTag|Comment|URL|LinkTitle|LinkLabel|TableDelimiter|Footnote)/.test(name) ? 1 : 2, from, to); return false }
     },
@@ -46,10 +64,11 @@ export function turn(quote: string, prev: string, next: string, open: boolean, t
 
 export interface Edit { from: number; to: number; insert: string }
 
-/** The changes that make one block typographic. Offsets are relative to the block. */
-export function smarten(block: Block, text: string): Edit[] {
-  if (!/["']|--/.test(text)) return []
-  const mask = readMask(block, text), out: Edit[] = []
+/** The changes that make one block typographic. Offsets are relative to the block.
+ * `defined` has the labels defined anywhere in the document. */
+export function smarten(block: Block, text: string, defined?: ReadonlySet<string>): Edit[] {
+  if (!/["']|--|\.{3}/.test(text)) return []
+  const mask = readMask(block, text, defined), out: Edit[] = []
   let prev = '', open = false, lineStart = 0
   for (let i = 0; i < text.length; i++) {
     const c = text[i]
@@ -64,6 +83,12 @@ export function smarten(block: Block, text: string): Edit[] {
         out.push({ from: i, to: i + n, insert: prev })
       } else prev = '-'
       i += n - 1
+      continue
+    }
+    if (c === '.' && text.startsWith('...', i) && !mask[i + 1] && !mask[i + 2]) {
+      prev = '…'
+      out.push({ from: i, to: i + 3, insert: prev })
+      i += 2
       continue
     }
     if (c === '"' || c === "'") {
@@ -82,11 +107,11 @@ export function smarten(block: Block, text: string): Edit[] {
   return out
 }
 
-const PLAIN: Record<string, string> = { '“': '"', '”': '"', '„': '"', '‟': '"', '‘': "'", '’': "'", '‚': "'", '‛': "'", '–': '--', '—': '---' }
-export function plainen(block: Block, text: string): Edit[] {
-  if (!/[“”„‟‘’‚‛–—]/.test(text)) return []
-  const mask = readMask(block, text), out: Edit[] = []
-  for (const m of text.matchAll(/[“”„‟‘’‚‛–—]/g)) {
+const PLAIN: Record<string, string> = { '“': '"', '”': '"', '„': '"', '‟': '"', '‘': "'", '’': "'", '‚': "'", '‛': "'", '–': '--', '—': '---', '…': '...' }
+export function plainen(block: Block, text: string, defined?: ReadonlySet<string>): Edit[] {
+  if (!/[“”„‟‘’‚‛–—…]/.test(text)) return []
+  const mask = readMask(block, text, defined), out: Edit[] = []
+  for (const m of text.matchAll(/[“”„‟‘’‚‛–—…]/g)) {
     if (mask[m.index]) continue
     if (/[–—]/.test(m[0])) {
       // Alone on a line, the hyphens would become a rule or turn the line above into a heading.

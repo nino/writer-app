@@ -1015,7 +1015,7 @@ test('typing stays fast in a long document', Array.from({ length: 1500 }, (_, i)
   ok(ms < 50, 'too slow')
 }, { alone: true })
 
-test('smart quotes and dashes while typing', '', async h => {
+test('smart quotes, dashes and ellipses while typing', '', async h => {
   const { keyboard } = h.page
   await h.put(0)
   await keyboard.type(`"It's 'so'," 1--2 and---then`)
@@ -1035,11 +1035,19 @@ test('smart quotes and dashes while typing', '', async h => {
   await h.page.locator('#bold').click()
   await keyboard.type('"e"')
   ok((await h.text()).endsWith('**“e”**'), await h.text())
+  await h.put((await h.text()).length)
+  await keyboard.press('Enter')
+  await keyboard.type('"Well..." a.. `b...` \\... c....')
+  ok((await h.text()).endsWith('“Well…” a.. `b...` \\... c….'), await h.text())
+  await keyboard.type(' www.a.b/c... d...')
+  ok((await h.text()).endsWith(' www.a.b/c... d…'), await h.text())
+  await keyboard.press('ControlOrMeta+z')
+  ok((await h.text()).endsWith(' d...'), 'undo gives back the dots')
   await h.page.locator('#setup').click()
   await h.page.locator('#smart').uncheck()
   await h.put((await h.text()).length)
-  await keyboard.type(' "f" -- g')
-  ok((await h.text()).endsWith('**“e”** "f" -- g'), await h.text())
+  await keyboard.type(' "f" -- g...')
+  ok((await h.text()).endsWith('d... "f" -- g...'), await h.text())
 })
 test('converts the whole document between smart and plain', `---\ntitle: "a -- b"\n---\n\n"One" -- two\n\n\`"code"\`\n\n<p title="x">"three"</p>`, async h => {
   const before = await h.text()
