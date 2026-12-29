@@ -596,6 +596,30 @@ test('left and right pass a paragraph gap in one step', 'ab\n\ncd', async h => {
   await h.page.keyboard.press('ArrowLeft'); eq(await h.head(), 2)
 })
 
+test('Alt with the up and down arrows moves by paragraphs', '# Head\n\nOne\\\nmore *one*\n\n<div>\nin\nbox</div>\n\n- a\n- b\n\n---\n\n```\nx\n\ny\n```\n\n> q\n>\n> r', async h => {
+  const k = h.page.keyboard, text = await h.text(), at = (s: string, end = false) => text.indexOf(s) + (end ? s.length : 0)
+  const walk = async (key: string, n: number) => { const out: number[] = []; for (let i = 0; i < n; i++) { await k.press(key); out.push(await h.head()) } return out }
+  await h.put(at('One') + 1)
+  eq(await walk('Alt+ArrowDown', 7), [at('*one*', true), at('- a', true), at('- b', true), at('x\n\ny', true), at('> q', true), text.length, text.length], 'down')
+  eq(await walk('Alt+ArrowUp', 9), [text.length - 1, at('q'), at('x\n'), at('- b') + 2, at('- a') + 2, at('One'), 2, 2, 2], 'up')
+  await h.put(at('One') + 1)
+  await k.press('Shift+Alt+ArrowDown')
+  eq(await h.page.evaluate(() => { const { anchor, head } = foolscap.view.state.selection.main; return [anchor, head] }), [at('One') + 1, at('*one*', true)], 'selecting')
+  await h.put(at('in\n')); await h.tick()
+  eq(await h.page.locator('.source-box').count(), 1)
+  eq(await walk('Alt+ArrowDown', 2), [at('in\n') + 2, at('box</div>', true)], 'in a box')
+  await k.press('Alt+ArrowDown'); await h.tick()
+  eq(await h.page.locator('.source-box').count(), 0, 'leaves the box')
+  eq(await h.text(), text, 'nothing moved')
+})
+
+test('Alt with the arrows stops between a paragraph and a quotation right after it', 'Text:\n> quote\nlazy\n\nend', async h => {
+  const out: number[] = []
+  await h.put(1)
+  for (const key of ['Down', 'Down', 'Up', 'Up']) { await h.page.keyboard.press(`Alt+Arrow${key}`); out.push(await h.head()) }
+  eq(out, [5, 18, 8, 0])
+})
+
 const HTML = 'Before the block.\n\n<div style="padding:20px">\n<b>Hi</b>\n<p>one</p>\n<p>two</p>\n<p>three</p>\n<p>four</p>\n<i>x</i>\n</div>\n\nAfter the block.\n\nAnd more.'
 test('an HTML block opens in a box without moving the page', HTML, async h => {
   const k = h.page.keyboard

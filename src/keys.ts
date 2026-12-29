@@ -2,7 +2,8 @@ import { inStrip } from './spread'
 import { EditorSelection, Prec, type SelectionRange } from '@codemirror/state'
 import { EditorView, keymap, type Command } from '@codemirror/view'
 import { BUTTONS } from './format'
-import { layoutField, place, unitAt, unitIndexAt } from './layout'
+import { layoutField, place, unitAt, unitIndexAt, type Layout } from './layout'
+import type { Unit } from './units'
 import { lineBreaks } from './measure'
 
 /** Return starts a new paragraph, which in markdown takes a blank line. */
@@ -108,11 +109,36 @@ const go = (dir: 1 | -1, extend: boolean, page = false): Command => view => {
   return true
 }
 
+/** Lines to stop at. Boxes would open their source, so they are passed over. */
+const isText = (u?: Unit) => !!u && !u.virtual && (u.kind === 'code' || ((u.kind === 'p' || u.kind === 'h') && (!!u.prefix.bullet || u.text.length > u.prefix.length)))
+/** Whether a line belongs to the same paragraph or code block as the one before it. */
+const continues = (l: Layout, i: number) => {
+  const u = l.units[i], prev = l.units[i - 1]
+  return isText(u) && isText(prev) && u.kind === prev.kind && u.quote === prev.quote && u.kind !== 'h' && !u.prefix.bullet
+}
+
+/** To the end of the paragraph or the start of it, or if already there, that of the next one. */
+const paragraph = (dir: 1 | -1, extend: boolean): Command => view => {
+  const { main } = view.state.selection, l = view.state.field(layoutField)
+  const pos = extend ? main.head : dir > 0 ? main.to : main.from
+  let to = pos
+  for (let i = unitIndexAt(l, pos); i >= 0 && i < l.units.length; i += dir) {
+    if (!isText(l.units[i]) || continues(l, dir > 0 ? i + 1 : i)) continue
+    const { u, from, to: end } = place(l, i), edge = dir > 0 ? end : from + u.prefix.length
+    if (dir > 0 ? edge > pos : edge < pos) { to = edge; break }
+  }
+  view.dispatch({ selection: extend ? EditorSelection.range(main.anchor, to) : EditorSelection.cursor(to, -dir), scrollIntoView: true, userEvent: 'select' })
+  // Also without a next one, because the editor’s own command for these keys moves the line.
+  return true
+}
+
 export const writingKeys = Prec.high(keymap.of([
   { key: 'Enter', run: enter, shift: lineBreak },
   { key: 'Backspace', run: backspace },
   { key: 'ArrowUp', run: go(-1, false), shift: go(-1, true) },
   { key: 'ArrowDown', run: go(1, false), shift: go(1, true) },
+  { key: 'Alt-ArrowUp', run: paragraph(-1, false), shift: paragraph(-1, true) },
+  { key: 'Alt-ArrowDown', run: paragraph(1, false), shift: paragraph(1, true) },
   { key: 'PageUp', run: go(-1, false, true), shift: go(-1, true, true) },
   { key: 'PageDown', run: go(1, false, true), shift: go(1, true, true) },
   ...BUTTONS.map(({ key, run }) => ({ key, run, preventDefault: true })),

@@ -99,6 +99,15 @@ export const sourceBox = ViewPlugin.fromClass(class {
       if (dir < 0 && box.box.type === 'front matter') return false
       return leave(dir)
     }
+    /** To the start or end of the line, then of the next one, and out of the box after the last. */
+    const byLine = (dir: -1 | 1, extend: boolean) => (inner: EditorView) => {
+      if (!extend && atEdge(dir, false)(inner)) return true
+      const { doc, selection: { main } } = inner.state
+      const pos = extend ? main.head : dir > 0 ? main.to : main.from
+      const past = Math.max(0, Math.min(doc.length, pos + dir)), line = doc.lineAt(past), to = dir > 0 ? line.to : line.from
+      inner.dispatch({ selection: EditorSelection.single(extend ? main.anchor : to, to), scrollIntoView: true, userEvent: 'select' })
+      return true
+    }
     const inner = this.inner = new EditorView({
       parent: dom,
       state: EditorState.create({
@@ -111,6 +120,8 @@ export const sourceBox = ViewPlugin.fromClass(class {
           Prec.highest(keymap.of([
             { key: 'ArrowUp', run: atEdge(-1, true) }, { key: 'ArrowDown', run: atEdge(1, true) },
             { key: 'ArrowLeft', run: atEdge(-1, false) }, { key: 'ArrowRight', run: atEdge(1, false) },
+            { key: 'Alt-ArrowUp', run: byLine(-1, false), shift: byLine(-1, true) },
+            { key: 'Alt-ArrowDown', run: byLine(1, false), shift: byLine(1, true) },
             { key: 'Mod-Enter', run: () => leave(1) },
             { key: 'Mod-z', run: () => undo(view), preventDefault: true },
             { key: 'Mod-y', mac: 'Mod-Shift-z', run: () => redo(view), preventDefault: true },

@@ -29,6 +29,7 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **HTML blocks, tables, standalone images, comments and front matter** open their source in a box on top of the page. The rendered version keeps its place and height until the box closes. Escape or moving the cursor out closes it.
 - **Footnotes** (`[^label]` in the text, and a paragraph `[^label]: …` anywhere in the file) are numbered in order and stand at the foot of the page. A line moves to the next page together with its footnotes; one longer than a third of a page can be split. Clicking a footnote opens its source, and so does clicking its number with ⌘ or Ctrl. Escape goes back to the text. The toolbar button adds one. A footnote that nothing refers to is shown where it is written.
 - **Return** inserts a blank line and so starts a new paragraph. Shift-Return makes a line break (`\` at the end of the line).
+- **⌥↑ and ⌥↓** (Alt on other systems) move the cursor to the start or end of the paragraph, then on to the next one. With Shift, they select. They pass over tables, pictures and other blocks that open in a box; inside such a box, they move by lines.
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
 - **Horizontal rules** (`---`, or `<hr>` in HTML) are lines half as wide as the text, in its middle. An `<hr>` can set another `width`.
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
