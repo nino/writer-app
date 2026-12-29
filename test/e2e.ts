@@ -736,6 +736,21 @@ test('odd inputs keep their text visible', '[sic] and 2 * 3 * 4, snake_case_word
   eq((await h.layout()).breakPos.length, 1)
 }, { context: { viewport: { width: 1200, height: 2400 } } })
 
+test('the sheet keeps its width in a window narrower than the page (default settings)', '---\ntitle: T\n---\n\n' + LONG.replaceAll('## ', '---\n\n## '), async h => {
+  await h.page.locator('#zoom-in').click()
+  const seen = await h.page.evaluate(async () => {
+    const v = foolscap.view, page = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--page-w')), out = new Set<string>()
+    if (v.scrollDOM.clientWidth >= page) return ['the window is not narrower than the page']
+    for (let y = 0; y < 4000; y += 300) {
+      v.scrollDOM.scrollTop = y
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      out.add(`${v.contentDOM.offsetWidth - page}`)
+    }
+    return [...out]
+  })
+  eq(seen, ['0'], 'width of the sheet, beyond that of the page')
+}, { context: { viewport: { width: 760, height: 700 } } })
+
 test('rules are centred and half as wide as the text (default settings)', 'One\n\n---\n\n<div>two<hr>three<hr width="100%"></div>\n\nend', async h => {
   await h.put(await h.at('end'))
   const got = await h.page.evaluate(() => {

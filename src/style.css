@@ -203,7 +203,9 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 #scaler .cm-editor { height: 100%; outline: none }
 #scaler .cm-scroller { font: inherit; line-height: inherit; overflow: auto; position: relative }
 #scaler .cm-content.typo {
-  flex: none; box-sizing: content-box; margin: 24px auto 32px; padding: var(--my) var(--mx);
+  /* Important, because CodeMirror sets a flex-basis when the page is wider than the window. It includes the padding,
+   * which is added again here, so the page would grow with every measurement. */
+  flex: none !important; box-sizing: content-box; margin: 24px auto 32px; padding: var(--my) var(--mx);
   background: var(--paper); caret-color: var(--blue); min-height: 0; --s: calc(var(--shadow) / var(--z, 1)); --o: calc(var(--outline) / var(--z, 1)); box-shadow: 0 0 0 var(--o) #000, var(--s) var(--s) 0 var(--o) #000;
 }
 /* A classic scrollbar, always 16 px wide on the screen. */
