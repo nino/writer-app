@@ -30,6 +30,7 @@ The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Buil
 - **Footnotes** (`[^label]` in the text, and a paragraph `[^label]: …` anywhere in the file) are numbered in order and stand at the foot of the page. A line moves to the next page together with its footnotes; one longer than a third of a page can be split. Clicking a footnote opens its source, and so does clicking its number with ⌘ or Ctrl. Escape goes back to the text. The toolbar button adds one. A footnote that nothing refers to is shown where it is written.
 - **Return** inserts a blank line and so starts a new paragraph. Shift-Return makes a line break (`\` at the end of the line).
 - **Single newlines** in a file are shown as line breaks, as Obsidian does. Hard-wrapped files will therefore look hard-wrapped.
+- **Horizontal rules** (`---`, or `<hr>` in HTML) are lines half as wide as the text, in its middle. An `<hr>` can set another `width`.
 - **`\newpage`** or `<!-- pagebreak -->` on its own line forces a new page.
 - **The toolbar** has headings, bold, italic, strikethrough, code, quotations and code blocks. The shortcuts are in the buttons’ tooltips. Without a selection, inline styles apply to the word at the cursor, or to what is typed next.
 - **A right click** has cut, copy and paste, and for a misspelled word the suggestions and *Learn Spelling* (on other systems *Add to Dictionary*).

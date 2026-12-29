@@ -317,7 +317,8 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .bullet { padding-right: .55em; color: var(--soft); font-variant-numeric: tabular-nums }
 .bullet.task { cursor: pointer }
 .u-quote::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--faint) }
-.rule::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid var(--faint) }
+/* Half as wide as the text, in its middle. */
+.rule::after { content: ''; position: absolute; left: 25%; right: 25%; top: 50%; border-top: 1px solid var(--faint) }
 
 /* ---- rendered boxes */
 .box { position: relative; overflow: hidden; contain: paint; cursor: pointer }
@@ -345,6 +346,7 @@ progress::-webkit-progress-value { background: repeating-linear-gradient(90deg, 
 .box-content figure { margin: 0 }
 .box-content figcaption { color: var(--soft); font-size: .9em }
 .box-content hr { border: 0; border-top: 1px solid var(--faint) }
+.box-content hr:not([width]) { width: 50% }
 .box-content a { color: var(--blue) }
 .box-content table { border-collapse: collapse; width: 100%; font-size: .94em }
 .box-content :is(th, td) { padding: calc(var(--line) * .15) .7em; border-bottom: 1px solid var(--line-c); vertical-align: top; text-align: left }

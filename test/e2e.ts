@@ -736,6 +736,18 @@ test('odd inputs keep their text visible', '[sic] and 2 * 3 * 4, snake_case_word
   eq((await h.layout()).breakPos.length, 1)
 }, { context: { viewport: { width: 1200, height: 2400 } } })
 
+test('rules are centred and half as wide as the text (default settings)', 'One\n\n---\n\n<div>two<hr>three<hr width="100%"></div>\n\nend', async h => {
+  await h.put(await h.at('end'))
+  const got = await h.page.evaluate(() => {
+    const line = document.querySelector<HTMLElement>('.cm-line.rule')!, after = getComputedStyle(line, '::after')
+    const box = document.querySelector('.box-content')!.getBoundingClientRect()
+    const part = (left: number, width: number, all: number) => [left / all, width / all].map(v => Math.round(v * 100))
+    return [part(parseFloat(after.left), parseFloat(after.width), line.clientWidth),
+      ...[...document.querySelectorAll('.box-content hr')].map(e => { const r = e.getBoundingClientRect(); return part(r.left - box.left, r.width, box.width) })]
+  })
+  eq(got, [[25, 50], [25, 50], [0, 100]], 'left edge and width in per cent of the text')
+})
+
 test('printed pages match the screen', LONG + '\n\n' + HTML, async h => {
   const n = (await h.layout()).breakPos.length + 1
   await h.page.evaluate(() => dispatchEvent(new Event('beforeprint')))
