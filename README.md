@@ -75,6 +75,7 @@ The markdown text in the CodeMirror editor is the only document state.
 | `src/panel.ts`, `src/stored.ts` | The settings: their form or window, and how windows share them |
 | `src/outline.ts` | The outline: reading it from the layout, and its window |
 | `src/spread.ts` | Pages in rows: the browser draws them as columns, while the editor goes on seeing one long strip |
+| `src/scale.ts` | Tells the editor the exact scale of the page, which it would only notice roughly |
 | `src/wiki.ts` | Links between files: how they are written, which file they mean, and what to suggest. No DOM |
 | `src/vault.ts` | The files around the document, and the texts of embedded notes |
 | `src/embeds.ts`, `src/embedded.ts` | Embedded notes: their lines as units of the layout, and drawing them |

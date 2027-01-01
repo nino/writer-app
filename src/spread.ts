@@ -6,6 +6,7 @@
  * each other (here: the strip). All other code sees real positions on the screen. */
 import { EditorView } from '@codemirror/view'
 import { getMetrics, heights, layoutField, unitIndexAt } from './layout'
+import { getScale, type Heights } from './scale'
 
 /** Space between two pages in a row, and above the first row, as in the stylesheet. */
 const BETWEEN = 28, ABOVE = 24
@@ -49,7 +50,7 @@ const scrollTop = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop'
 
 /** The top left corner of the first sheet on the screen, and the distances from page to page. */
 function grid({ view, left }: Spread) {
-  const s = view.scrollDOM, r = getBoundingClientRect.call(s), z = r.height / s.offsetHeight
+  const s = view.scrollDOM, r = getBoundingClientRect.call(s), z = getScale()
   return { z, x: r.left + (left - s.scrollLeft) * z, y: r.top + (ABOVE - scrollTop.get!.call(s)) * z, w: wide() * z, h: high() * z }
 }
 type Grid = ReturnType<typeof grid>
@@ -136,13 +137,6 @@ interface Seen { top: number; bottom: number; left: number; right: number }
 /** Parts of the editor that are not in its types. */
 interface Insides { measure(flush?: boolean): void; viewState: { pixelViewport: Seen; heightMap: Heights }; docView: { coordsAt(pos: number, side: number): Seen | null } }
 
-/** What the editor knows about heights: a tree of lines, of blocks, and of longer stretches it has not drawn. */
-interface Heights {
-  length: number; height: number
-  left?: Heights; right?: Heights; break?: number
-  deco?: { widget?: { estimatedHeight: number } } | null
-}
-
 /** The editor guesses the heights of text it has not drawn. In rows, a wrong guess would put all
  * pages after it in the wrong place, and the layout knows better. */
 function correct(view: EditorView, map: Heights) {
@@ -217,15 +211,13 @@ function patchView(view: EditorView) {
   const { get: scrollHeight } = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')!
   // Only the distance to the end matters to the editor.
   strip(s, 'scrollHeight', () => s.scrollTop + scrollHeight!.call(s) - real())
-  strip(c, 'offsetWidth', () => getMetrics().pageW)
   strip(c, 'clientWidth', () => getMetrics().pageW)
-  strip(c, 'offsetHeight', () => stripHeight(spread!, grid(spread!)))
 }
 
 function unpatchView(view: EditorView) {
   for (const m of ['measure', 'posAtCoords', 'posAndSideAtCoords', 'coordsAtPos', ...METHODS]) delete (view as any)[m]
   for (const n of ['scrollTop', 'scrollHeight']) delete (view.scrollDOM as any)[n]
-  for (const n of ['offsetWidth', 'clientWidth', 'offsetHeight']) delete (view.contentDOM as any)[n]
+  delete (view.contentDOM as any).clientWidth
 }
 
 /** Where something in the strip is on the screen. */

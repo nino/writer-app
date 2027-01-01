@@ -7,6 +7,7 @@ import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/c
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
 import { computeMetrics, metricsCSS, type Settings } from './settings'
 import { settings, keepSetting, storedSettings, SETTINGS_KEY } from './stored'
+import { getScale, setScale } from './scale'
 import { setSpread, spreading, topOfView, setTopOfView } from './spread'
 import { setUpPanel, startSettingsWindow } from './panel'
 import { frontMatter, parser, section, topBlocks } from './markdown'
@@ -70,14 +71,17 @@ const SCROLLBAR = 16
 
 function applyZoom() {
   const desk = $('desk'), { pageW } = getMetrics()
-  const fit = Math.min(1, (desk.clientWidth - SCROLLBAR) / (pageW + 24))
+  // A window can have no width at all, for example while it is minimised.
+  const fit = Math.max(0.05, Math.min(1, (desk.clientWidth - SCROLLBAR) / (pageW + 24)))
   const z = settings.zoom === 'fit' ? fit : (+settings.zoom || 100) / 100
   $('scaler').style.cssText = `width:${desk.clientWidth / z}px;height:${desk.clientHeight / z}px;transform:scale(${z});--z:${z}`
   $<HTMLInputElement>('zoom').value = String(Math.log2(z))
   $('zoom').ariaValueText = $('percent').textContent = `${Math.round(z * 100)}%`
   $('fit').setAttribute('aria-pressed', String(settings.zoom === 'fit'))
-  if (view) spreadPages()
-  view?.requestMeasure()
+  if (!view) return
+  setScale(view, z)
+  spreadPages()
+  view.requestMeasure()
 }
 
 const spreadPages = () => setSpread(view, settings.spread, view.state.field(layoutField).breaks.length + 1)
@@ -187,6 +191,7 @@ function showCount() {
 function setText(text: string) {
   loading = true
   view.setState(makeState(text))
+  setScale(view, getScale())
   loading = false
   showStyles()
   showCount()
@@ -758,7 +763,11 @@ function setUpControls() {
   addEventListener('focus', () => { checkDisk(); lookAround() })
   addEventListener('pagehide', () => { if (!closing) keepDraft() })
   document.addEventListener('visibilitychange', () => { if (document.hidden && !closing) keepDraft() })
-  new ResizeObserver(applyZoom).observe($('desk'))
+  new ResizeObserver(() => {
+    applyZoom()
+    // Draws what has come into view before the browser paints, and not in the next frame.
+    ;(view as unknown as { measure(): void }).measure()
+  }).observe($('desk'))
 }
 
 async function start() {

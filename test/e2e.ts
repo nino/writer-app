@@ -220,6 +220,43 @@ for (const pages of ['short', 'long']) test(`zooming keeps the text in the middl
   eq([s[0] - s[1], s[2]], [0, 0], 'the bar is below the desk')
 })
 
+for (const [pages, text] of [['long', documents.novel()], ['one paragraph', documents['one paragraph']()]] as const) test(`resizing the window with Fit keeps the text in place and draws all of it (${pages}, default)`, text, async h => {
+  await h.page.evaluate(() => foolscap.settle())
+  await h.put(Math.round(text.length * 0.95)); await h.page.waitForTimeout(200)
+  // After every frame: how far the text at the top of the window is from there, in pixels of the page, or what is wrong with it.
+  await h.page.evaluate(() => {
+    const v = foolscap.view, s = v.scrollDOM, frames: [number, number | string][] = (window as any).frames = [], after = new MessageChannel()
+    const lines = () => [...v.contentDOM.querySelectorAll('.cm-line')], box = (e: Element) => e.getBoundingClientRect()
+    const first = lines().find(e => e.textContent!.length > 30 && box(e).bottom > box(s).top)!.textContent!.slice(0, 60)
+    after.port1.onmessage = () => {
+      const top = box(s).top, line = lines().find(e => e.textContent!.startsWith(first))
+      const blank = [...v.contentDOM.querySelectorAll('.cm-gap')].some(e => box(e).bottom > top + 1 && box(e).top < box(s).bottom - 1)
+      const scale = new DOMMatrix(getComputedStyle(document.getElementById('scaler')!).transform).a
+      frames.push([innerWidth, blank ? 'not drawn' : line ? Math.round((box(line).top - top) / scale) : 'other text'])
+    }
+    const frame = () => { after.port2.postMessage(0); requestAnimationFrame(frame) }
+    frame()
+  })
+  // First in steps too small for the editor to notice, then in large ones.
+  for (const w of [850, ...Array.from({ length: 30 }, (_, i) => 836 - 2 * i), 700, 420, 1100, 420, 560, 700, 834, 832]) { await h.page.setViewportSize({ width: w, height: 900 }); await h.tick() }
+  const frames = await h.page.evaluate(() => (window as any).frames as [number, number | string][])
+  ok(frames.length > 30, 'enough frames: ' + frames.length)
+  const wrong = frames.filter(([, y]) => typeof y === 'string' || Math.abs(y - +frames[0][1]) > 1)
+  eq(wrong.slice(0, 20), [], `${wrong.length} of ${frames.length} frames, other than ${frames[0]}`)
+  // Another text in the same window starts with the scale there is, although it is almost 1.
+  await h.page.locator('#new').click(); await h.tick()
+  const [real, known] = await h.page.evaluate(() => [new DOMMatrix(getComputedStyle(document.getElementById('scaler')!).transform).a, foolscap.view.scaleY])
+  ok(real > 0.996 && real < 1 && Math.abs(real - known) < 1e-6 && await h.text() === '', `scale of a new text: ${known}, not ${real}`)
+})
+
+test('a window without any width does not spoil the heights', documents.novel(), async h => {
+  await h.put(await h.at('Chapter 5')); await h.page.waitForTimeout(200)
+  const state = () => h.page.evaluate(() => { const v = foolscap.view; return [v.scrollDOM.scrollTop, Math.round(v.contentHeight), v.scaleY] })
+  const was = await state(), desk = (css: string) => h.page.evaluate(css => { document.getElementById('desk')!.style.cssText = css }, css)
+  for (const css of ['display:none', 'flex:none;width:16px', '']) { await desk(css); await h.tick() }
+  eq((await state()).slice(1), was.slice(1), 'scale and height of all pages')
+})
+
 test('pages have an outline and a sharp shadow, and the toolbar covers what is behind it', LONG, async h => {
   const s = await h.page.evaluate(() => {
     const css = getComputedStyle(foolscap.view.contentDOM), bar = document.getElementById('bar')!

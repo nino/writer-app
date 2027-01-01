@@ -324,7 +324,7 @@ await Promise.all([
     eq([pixels[0], pixels[1], pixels[2] > 0 && pixels[2] < 128, pixels[3]], [0, 0, true, 255], 'transparent')
 
     // Both documents follow, and keep a zoom of their own.
-    const width = (p: Page) => p.evaluate(() => document.querySelector<HTMLElement>('.typo')!.offsetWidth)
+    const width = (p: Page) => p.evaluate(() => Math.round(document.querySelector<HTMLElement>('.typo')!.offsetWidth))
     await second.locator('#zoom-in').click()
     const zoom = await second.locator('#percent').innerText()
     await settings.locator('#paper').selectOption('a5')
