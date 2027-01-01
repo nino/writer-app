@@ -18,7 +18,9 @@ To update the app on a Mac, quit it and run `git pull && pnpm install-app`. This
 
 The packaged app registers for `.md`, `.markdown` and `.txt` files. On macOS you can drop them on its Dock icon. `pnpm app` runs inside Electron’s own app, whose Dock icon does not accept them. Builds are not signed.
 
-The icon’s layers are in `build/icon.icon`, which Icon Composer can open. Building on a Mac with Xcode 26 gives the Liquid Glass version; otherwise the flat one is used. `pnpm icon` redraws the flat one after a change to the layers.
+The icon is a small 3D scene in `build/icon.glsl`: a pad of yellow paper in a fool’s cap. `pnpm icon` draws it again after a change, which takes some minutes without a graphics card; `pnpm icon draft` is quicker and grainy. 16 and 32 pixels have simpler versions of their own.
+
+From macOS 26, the system puts every app icon that is not a rounded square onto a grey one. Icons set by hand in the Finder’s Info window are exempt, so `pnpm install-app` sets the icon in the same way. `pnpm package` and `pnpm dist` do not. There, and wherever macOS ignores icons set by hand, the app’s own icon shows. If it was built on a Mac with Xcode 26, that is a Liquid Glass version in the usual shape, whose layers are in `build/icon.icon` and can be opened with Icon Composer.
 
 ## How it behaves
 

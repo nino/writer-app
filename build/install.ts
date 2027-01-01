@@ -41,11 +41,26 @@ checkQuit()
 // The copy is made next to the old version and then takes its place, so that a failure leaves the old one intact.
 const fresh = path.join(folder, '.Foolscap-new'), old = path.join(folder, '.Foolscap-old')
 const remove = (p: string) => fs.rmSync(p, { recursive: true, force: true })
+
+/** Gives the app its icon once more, in the way the Finder does when you paste one into the Info window.
+ * From macOS 26, an app’s own icon is put into a rounded square, but one set like this keeps its shape.
+ * It has to come after signing, as `codesign` refuses a bundle that already has one. */
+function setIcon(app: string) {
+  const script = `function run([image, app]) {
+    ObjC.import('AppKit')
+    $.NSWorkspace.sharedWorkspace.setIconForFileOptions($.NSImage.alloc.initWithContentsOfFile(image), app, 0)
+  }`
+  try { read('osascript', '-l', 'JavaScript', '-e', script, path.join(root, 'build/icon.icns'), app) } catch { /* checked below */ }
+  // The call reports success even when nothing was set.
+  if (!fs.existsSync(path.join(app, 'Icon\r'))) console.warn('The icon could not be set, so macOS may show it in a rounded square.')
+}
+
 try {
   fs.mkdirSync(folder, { recursive: true })
   remove(fresh)
   // Unlike Node’s own copying, this keeps everything the signature covers.
   run('ditto', built, fresh)
+  setIcon(fresh)
   if (fs.existsSync(target)) {
     remove(old)
     fs.renameSync(target, old)

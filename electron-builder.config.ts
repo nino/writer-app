@@ -10,7 +10,7 @@ function canBuildLayeredIcon(): boolean {
   } catch { return false }
 }
 const layered = canBuildLayeredIcon()
-if (process.platform === 'darwin' && !layered) console.log('Without Xcode 26, the app gets the flat icon instead of the Liquid Glass one.')
+if (process.platform === 'darwin' && !layered) console.log('Without Xcode 26, the app’s own icon is not the Liquid Glass one. `pnpm install-app` sets another on top of either.')
 
 const config: Configuration = {
   appId: 'app.foolscap',
